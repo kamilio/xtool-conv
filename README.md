@@ -1,0 +1,181 @@
+# xtool-conv
+
+Tools for current xTool Studio `.xs` projects: previews, editable text, canvas
+assembly, validation and cloud file operations. No command controls the laser.
+
+| Command | Purpose |
+| --- | --- |
+| `xtool-conv` | Render monochrome PNG previews |
+| `xtool-project` | Inspect, validate, repair, combine canvases and build flip jigs |
+| `xtool-cloud` | Find, download, edit, upload and verify cloud projects |
+
+```text
+download + revision sidecar → local edit → geometry + native checks
+                                        → conditional upload → byte verification
+```
+
+## Install
+
+Requires Python 3.11–3.13 and [uv](https://docs.astral.sh/uv/).
+On Apple Silicon macOS, install LevelDB before syncing dependencies:
+
+```sh
+brew install leveldb
+CPLUS_INCLUDE_PATH=/opt/homebrew/include LIBRARY_PATH=/opt/homebrew/lib uv sync
+```
+
+Native validation requires Node.js 22+ and xTool Studio **1.9.11** installed at
+`/Applications/xTool Studio.app`. The checker reads version- and hash-pinned
+installed modules. It does not launch Studio. Unsupported versions fail
+explicitly. Vendor modules, binaries and fonts are not distributed here.
+
+## Local files
+
+```sh
+uv run xtool-project inspect design.xs
+uv run xtool-project validate design.xs
+uv run xtool-project repair design.xs -o work/repaired.xs
+uv run xtool-conv design.xs -o work/previews
+uv run xtool-cloud edit-file design.xs --text "Example" --max-width 26 -o work/edited.xs
+```
+
+`inspect` checks structure and lists canvas/object IDs, text, bounds and effective
+processing parameters. `validate` also checks enabled artwork and native
+load/save preservation. `repair` fixes known metadata and shared profile/patch
+references while preserving processing values. It refuses to guess missing
+geometry or lost parameter values.
+
+Name editing targets objects labeled `Name — double-click to edit`. Use
+`--match "Existing text"` or an exact text-object ID from `inspect` to select a
+different object. Names stay centered and shrink to fit their stored dimensions.
+Arial Rounded MT Bold is the default font. `--font-file` selects another installed
+outline font. Single-line left-to-right text and mixed scripts are supported.
+Unsupported glyphs, bidi controls, rotated, skewed or mirrored text are rejected.
+Install the chosen font on other machines used to edit the resulting project.
+
+Previews use saved vector paths, glyph outlines and traced bitmap contours.
+Hidden objects, layers, groups and excluded processing objects are skipped.
+The output is monochrome at 300 DPI. Cut and score strokes are illustrative;
+previews do not simulate power, kerf, material removal or scorch.
+
+## Saved presets and canvas assembly
+
+`presets`, `defaults`, `jig` and `combine` read the signed-in account's saved
+presets. They require an S1 40W project using flat-plane processing and these
+exact preset names:
+
+- `Wood 1/4 Cut Default`
+- `Wood Score Default`
+- `Wood Engrave Default`
+
+Preset values and IDs are fetched at runtime. No account presets are bundled.
+Material and thickness choices are retained. `defaults` explicitly changes
+processing parameters, while repair, name editing and generic uploads preserve
+the existing values.
+
+```sh
+uv run xtool-project presets
+uv run xtool-project defaults design.xs -o work/defaults.xs
+uv run xtool-project jig design.xs --canvas "Canvas title" --outline "Outline name" -o work/jig.xs
+```
+
+The jig command retains the original canvas and creates a separate flip-jig
+canvas. Its outline runs before the extension arcs without retracing shared
+edges. Generated layer ranks run from highest to lowest: engraving, inner cuts,
+outline, then jig extensions. This requires custom planning with processing by
+layer enabled. Automatic planning ignores that switch.
+
+Jig records are stored in the outline's native `customData`. Repeated generation
+is detected. Some stretched curves are refused when containment, opening or
+non-overlap cannot be verified. Symmetric outlines can have zero extension arcs.
+
+Combine canvases using a JSON layout such as:
+
+```json
+{
+  "name": "Combined example",
+  "canvases": {
+    "Layout": [
+      {"file": "first.xs", "canvas": "Canvas title", "dx": 0, "dy": 0},
+      {"file": "second.xs", "canvas": "Canvas title", "dx": 100, "dy": 0}
+    ]
+  }
+}
+```
+
+```sh
+uv run xtool-project combine --layout work/layout.json -o work/combined.xs
+```
+
+Source paths are relative to the layout file. Offsets are millimeters. Device
+and canvas-wide settings must be compatible. Local writing commands validate
+before publishing their output and refuse existing destination files.
+
+## Cloud operations
+
+Cloud commands use the account signed in to Studio on this Mac. They read a
+private temporary copy of its session database. Credentials are not printed or
+stored in project files. The commands use internal xTool APIs, which may change.
+Current v2 projects and Cloudflare storage are supported.
+
+```sh
+uv run xtool-cloud find "Example"
+uv run xtool-cloud download "Example project" -o work/downloaded.xs
+uv run xtool-cloud edit-file work/downloaded.xs --text "Example" -o work/edited.xs
+uv run xtool-cloud upload work/edited.xs --replace "Example project"
+uv run xtool-cloud upload design.xs --name "New example"
+```
+
+Selectors accept an exact name or the exact cloud ID printed by `find`. IDs
+disambiguate duplicate names. Replacement preserves the current name unless
+`--name` is explicit. Keep the downloaded `.xs.cloud.json` sidecar beside edited
+files; it records the revision used for concurrency checks.
+
+`edit`, `create`, `upload`, `repair` and `defaults` under **`xtool-cloud` write to
+the cloud**. `edit-file` only writes locally. Uploads run production and native
+validation first, reuse verified unchanged objects, then fetch every committed
+object to check its bytes. Identical content and name produce a verified no-op.
+Limits are 10,000 files, 256 MiB per file and 512 MiB total.
+
+Failed new uploads retain their prepared local file and a reservation receipt
+when the server supplied an ID. A failed save may have completed remotely:
+
+```sh
+uv run xtool-cloud recover work/prepared.xs
+```
+
+Recovery performs cloud reads only. It verifies exact content and stable remote
+metadata, then refreshes the local sidecar. It refuses missing, empty or different
+remote data. It does not resume an empty reservation or guess an unknown ID.
+Cloud create/revision/commit requests are not automatically retried. Immutable
+object uploads may retry at the same unique key without overwriting an object.
+
+## Validation limits
+
+Revision and sync checks catch observed cloud changes, but the server's atomic
+condition uses its sync timestamp. A change between the final check and commit
+cannot be ruled out. Local cleanup and sidecar updates have the corresponding
+check-to-write race. Keep input, output and sidecar files unchanged while a
+command is running.
+
+Separate profile IDs protect tested parameter-edit sequences across canvases.
+Studio can merge them again during mode, device or power changes and some imports.
+Revalidate after those operations. Repair cannot recover parameter values
+already lost by Studio.
+
+Native checks cover loading, serialization, geometry hydration and parameter
+edits. They do not prove editor rendering or arbitrary machine G-code. Zero
+power means enabled motion without laser output, not a skipped object. Intentional
+integer multipass processing is supported.
+
+## Tests
+
+```sh
+uv run python -m unittest -v
+```
+
+The public tests use synthetic shapes, images and mocked HTTP transports.
+No personal projects, account records or fixture archives are included. The
+native planner regression uses four generated rectangles and runs only when its
+supported Apple Silicon/macOS runtime is installed. It checks confinement before
+loading the compiler and does not connect to an app, device or network.
