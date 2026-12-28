@@ -13,6 +13,7 @@ dependencies = [
     "svgpathtools>=1.7",
     "shapely>=2.1",
     "numpy>=2",
+    "scipy>=1.14",
     "uharfbuzz>=0.57.0",
     "regex>=2024.11.6",
 ]
@@ -26,7 +27,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["xtool_conv", "xtool_cloud", "xtool_project", "xtool_canvas", "xtool_manifest", "xtool_checks", "xtool_presets", "xtool_repair"]
+py-modules = ["xtool_conv", "xtool_cloud", "xtool_project", "xtool_canvas", "xtool_jig", "xtool_manifest", "xtool_checks", "xtool_presets", "xtool_repair"]
 
 packages = ["xtool_native"]
 
