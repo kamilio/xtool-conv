@@ -1,0 +1,24 @@
+# Only reviewed source, synthetic tests and documentation belong in this repository.
+*
+!/xtool_native/
+!/xtool_conv.py
+!/xtool_project.py
+!/xtool_repair.py
+!/xtool_canvas.py
+!/xtool_checks.py
+!/xtool_manifest.py
+!/xtool_cloud.py
+!/xtool_presets.py
+!/xtool_jig.py
+!/xtool_project_cli.py
+!/xtool_native/__init__.py
+!/xtool_native/bridge.mjs
+!/xtool_native/planning.py
+!/.gitignore
+!/README.md
+!/pyproject.toml
+!/uv.lock
+!/test_xtool_conv.py
+!/test_xtool_planning.py
+!/test_xtool_transport.py
+!/test_xtool_geometry.py

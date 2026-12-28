@@ -1,0 +1,23 @@
+[project]
+name = "xtool-conv"
+version = "0.1.0"
+description = "Native xTool project editing, validation, previews and cloud tools"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "fonttools>=4.60",
+    "pillow>=12",
+    "potracer>=0.0.4",
+    "skia-python>=144",
+]
+
+[project.scripts]
+xtool-conv = "xtool_conv:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["xtool_conv"]
+
+packages = []
