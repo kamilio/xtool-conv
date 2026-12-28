@@ -20,6 +20,6 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["xtool_conv", "xtool_project", "xtool_repair"]
+py-modules = ["xtool_conv", "xtool_project", "xtool_canvas", "xtool_repair"]
 
 packages = []
