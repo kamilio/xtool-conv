@@ -8,6 +8,9 @@ dependencies = [
     "pillow>=12",
     "potracer>=0.0.4",
     "skia-python>=144",
+    "svgpathtools>=1.7",
+    "shapely>=2.1",
+    "numpy>=2",
     "uharfbuzz>=0.57.0",
     "regex>=2024.11.6",
 ]
@@ -20,7 +23,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["xtool_conv", "xtool_project", "xtool_canvas", "xtool_repair"]
+py-modules = ["xtool_conv", "xtool_project", "xtool_canvas", "xtool_checks", "xtool_repair"]
 
 packages = ["xtool_native"]
 
