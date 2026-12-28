@@ -21,13 +21,14 @@ dependencies = [
 [project.scripts]
 xtool-conv = "xtool_conv:main"
 xtool-cloud = "xtool_cloud:main"
+xtool-project = "xtool_project_cli:main"
 
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["xtool_conv", "xtool_cloud", "xtool_project", "xtool_canvas", "xtool_jig", "xtool_manifest", "xtool_checks", "xtool_presets", "xtool_repair"]
+py-modules = ["xtool_conv", "xtool_cloud", "xtool_project", "xtool_canvas", "xtool_jig", "xtool_manifest", "xtool_project_cli", "xtool_checks", "xtool_presets", "xtool_repair"]
 
 packages = ["xtool_native"]
 
