@@ -4,8 +4,10 @@ version = "0.1.0"
 description = "Native xTool project editing, validation, previews and cloud tools"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    "boto3>=1.44.19",
     "fonttools>=4.60",
     "pillow>=12",
+    "plyvel-ci>=1.5.1",
     "potracer>=0.0.4",
     "skia-python>=144",
     "svgpathtools>=1.7",
@@ -17,13 +19,14 @@ dependencies = [
 
 [project.scripts]
 xtool-conv = "xtool_conv:main"
+xtool-cloud = "xtool_cloud:main"
 
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["xtool_conv", "xtool_project", "xtool_canvas", "xtool_manifest", "xtool_checks", "xtool_repair"]
+py-modules = ["xtool_conv", "xtool_cloud", "xtool_project", "xtool_canvas", "xtool_manifest", "xtool_checks", "xtool_presets", "xtool_repair"]
 
 packages = ["xtool_native"]
 
