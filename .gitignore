@@ -9,6 +9,7 @@
 !/xtool_manifest.py
 !/xtool_cloud.py
 !/xtool_presets.py
+!/xtool_materials.py
 !/xtool_jig.py
 !/xtool_project_cli.py
 !/xtool_native/__init__.py
@@ -22,3 +23,4 @@
 !/test_xtool_planning.py
 !/test_xtool_transport.py
 !/test_xtool_geometry.py
+!/test_xtool_materials.py
