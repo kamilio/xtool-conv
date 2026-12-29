@@ -190,7 +190,7 @@ class Cloud:
     def __init__(self, token=None):
         self.token = token or studio_session()
 
-    def import_svg(self, source, *, template, name, output, sheet=None, folder=None):
+    def import_svg(self, source, *, template, name, output, sheet=None, folder=None, device="MD2"):
         """Create, validate and upload an SVG using a cloud project's settings."""
         from xtool_project import read_project
         from xtool_svg import import_svg
@@ -203,7 +203,7 @@ class Cloud:
         with tempfile.TemporaryDirectory(prefix=".xtool-svg-", dir=Path.cwd()) as temporary:
             downloaded = Path(temporary) / "source.xs"
             self.download(project["cloudProjectId"], downloaded)
-            entries = import_svg(read_project(downloaded), source, name=name, sheet=sheet)
+            entries = import_svg(read_project(downloaded), source, name=name, sheet=sheet, device=device)
         validate_publication(entries)
         write_cloud_project(entries, output, None)
         try:
@@ -534,6 +534,7 @@ def main():
     svg.add_argument("--from", dest="template", required=True, help="Cloud project name or ID supplying processing settings")
     svg.add_argument("--name", required=True)
     svg.add_argument("--sheet", type=float, nargs=2, metavar=("WIDTH_MM", "HEIGHT_MM"))
+    svg.add_argument("--device", default="MD2", help="Native device code (default: MD2, xTool S1)")
     svg.add_argument("--folder")
     svg.add_argument("-o", "--output", type=Path, required=True)
     recover = commands.add_parser("recover", help="Verify a committed save using cloud reads only",
@@ -577,7 +578,7 @@ def main():
         cloud = Cloud()
         if args.command == "import-svg":
             print(json.dumps(cloud.import_svg(args.file, template=args.template, name=args.name,
-                                             output=args.output, sheet=args.sheet, folder=args.folder)))
+                                             output=args.output, sheet=args.sheet, folder=args.folder, device=args.device)))
         elif args.command == "find":
             for item in cloud.find(args.name):
                 print(json.dumps({key: item.get(key) for key in ("name", "cloudProjectId", "contentType", "size")}, ensure_ascii=False))

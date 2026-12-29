@@ -132,25 +132,30 @@ def _artwork(source, sheet):
     visit(root, matrix, {})
     if not drawings:
         raise ValueError('SVG contains no visible path artwork')
-    return drawings, sheet
+    return drawings
 
 
-def import_svg(entries, source, *, name, sheet=None):
+def import_svg(entries, source, *, name, sheet=None, device="MD2"):
     """Create a new single-canvas project, preserving the source SVG's physical scale.
 
-    The template's active canvas/device supplies unambiguous engraving and cut
-    settings. Filled paths engrave, stroked paths cut. An optional sheet centers
-    the SVG canvas and adds a locked, non-output sheet reference. No cloud calls.
+    The template's active canvas supplies unambiguous settings for the requested
+    device (S1 by default). Filled paths engrave, stroked paths cut. An optional
+    sheet centers the SVG canvas without adding artwork. No cloud calls.
     """
     if not isinstance(name, str) or not name.strip():
         raise ValueError('Project name must not be empty')
-    drawings, dimensions = _artwork(Path(source), sheet)
+    drawings = _artwork(Path(source), sheet)
     validate_project(entries)
     cloned = clone_project(entries, name)
     project = json.loads(cloned['project.json'])
-    old_cid, did = project['activeCanvasId'], project['activeDeviceId']
+    old_cid = project['activeCanvasId']
+    matches = [(did, json.loads(cloned[f'devices/device-{did}.json'])) for did in project['modules']['devices']]
+    matches = [(did, record) for did, record in matches if record.get('deviceCode') == device]
+    if len(matches) != 1:
+        raise ValueError(f'Template must contain exactly one {device} device (MD2 = xTool S1) with saved settings')
+    did, device = matches[0]
+    project.update(activeDeviceId=did, extId=device.get('extId'), extName=device.get('extName'))
     canvas, old_drawings = load_canvas(cloned, old_cid)
-    device = json.loads(cloned[f'devices/device-{did}.json'])
     processing = device['processing'][old_cid]
     if processing['activeMode'] != 'LASER_PLANE':
         raise ValueError('SVG import requires a template in flat-plane laser mode')
@@ -207,26 +212,11 @@ def import_svg(entries, source, *, name, sheet=None):
                        stroke={'paintType': 'color', 'visible': not fill, 'color': int(color[1:], 16), 'alpha': 1, 'width': 1})
         displays.append(drawing)
         next(b for b in bindings if new_profiles[b['baseProfileId']]['processingType'] == operation)['displayIds'].append(identity)
-    ignored = []
-    if sheet is not None:
-        width, height = dimensions
-        guide = deepcopy(displays[0])
-        identity = str(uuid4())
-        guide.update(id=identity, sourceId=identity, name=f'{width:g} x {height:g} mm sheet - NO OUTPUT',
-                     dPath=f'M0 0H{width}V{height}H0Z', transform=[1, 0, 0, 1, 0, 0],
-                     x=0, y=0, width=width, height=height, isFill=False, isCompoundPath=False,
-                     layerTag='#808080', layerColor='#808080', lockState=True, zOrder=len(displays))
-        guide['fill'].update(visible=False, color=0x808080)
-        guide['stroke'].update(visible=True, color=0x808080)
-        displays.append(guide)
-        ignored.append(identity)
-        bindings[0]['displayIds'].append(identity)
-        layers['#808080'] = {'name': 'Sheet reference - NO OUTPUT', 'order': 0, 'visible': True}
     canvas.update(id=cid, title=name, hidden=False, groupData={}, layerData=layers,
                   chunkLayout={'displayCount': len(displays), 'chunkCount': 1, 'chunkIndexes': [0]})
     canvas.pop('batchData', None)
     canvas['extendInfo'] = {'type': '2d', 'displayProcessConfigMap': {}, 'rulerPluginData': {'rulerGuide': []}}
-    mode = {'data': deepcopy(old_mode.get('data') or {}), 'ignoredDisplayIds': ignored,
+    mode = {'data': deepcopy(old_mode.get('data') or {}), 'ignoredDisplayIds': [],
             'profileRefs': list(new_profiles), 'patches': patches, 'bindings': bindings}
     mode['data'].update(pathPlanning='custom', isProcessByLayer=True)
     device.update(processing={cid: {'id': cid, 'activeMode': 'LASER_PLANE', 'modes': {'LASER_PLANE': mode}}}, customProjectData={})

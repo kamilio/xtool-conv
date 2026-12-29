@@ -33,8 +33,10 @@ explicitly. Vendor modules, binaries and fonts are not distributed here.
 ## SVG to cloud
 
 Import a laser SVG directly into a new cloud project using your signed-in Studio
-account. Select an existing cloud project whose active canvas has the material,
-device and processing settings you want to reuse:
+account. The default machine is **xTool S1 (MD2)**. Select an existing cloud
+project whose active canvas has the S1 material and processing settings you want
+to reuse. Other machines require an explicit `--device` code and matching saved
+settings in the template:
 
 ```sh
 uv run xtool-cloud import-svg design.svg --from "Existing laser project" \
@@ -43,8 +45,8 @@ uv run xtool-cloud import-svg design.svg --from "Existing laser project" \
 
 Black filled paths become engraving objects. Unfilled stroked paths become cuts.
 SVG physical dimensions, nested transforms and path holes are retained. `--sheet`
-centers the SVG canvas at its original scale and adds a locked sheet outline
-excluded from processing. Engraving runs before cuts. Import rejects a sheet
+centers the SVG canvas at its original scale without adding a frame or guide.
+Engraving runs before cuts. Import rejects a sheet
 that is too small, ambiguous template settings, and unsupported artwork such as
 text, images, clipping, white overlays or dashed strokes. Convert those to plain
 paths first. Supported SVG containers are `svg` and `g`, with `path` artwork.

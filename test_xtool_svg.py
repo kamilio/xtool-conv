@@ -57,6 +57,8 @@ class SvgTests(unittest.TestCase):
         self.assertNotEqual(project['projectId'], 'source')
         cid = project['activeCanvasId']
         canvas, displays = load_canvas(result, cid)
+        self.assertEqual({d['name'] for d in displays}, {'art', 'outline'})
+        self.assertEqual(set(canvas['layerData']), {'#000000', '#ff0000'})
         art = next(d for d in displays if d['name'] == 'art')
         path = vector_path(art)
         self.assertTrue(path.contains(13, 14))
@@ -67,7 +69,7 @@ class SvgTests(unittest.TestCase):
         mode = device['processing'][cid]['modes']['LASER_PLANE']
         self.assertEqual(mode['data']['material'], 1)
         self.assertEqual(mode['data']['thickness'], 3)
-        self.assertEqual(len(mode['ignoredDisplayIds']), 1)
+        self.assertEqual(mode['ignoredDisplayIds'], [])
         self.assertEqual(mode['data']['pathPlanning'], 'custom')
         powers = {v['processingType']: v['values']['power'] for v in json.loads(result['profiles.json'])['profiles'].values()}
         self.assertEqual(powers, {'VECTOR_CUTTING': 100, 'FILL_VECTOR_ENGRAVING': 30})
@@ -83,6 +85,31 @@ class SvgTests(unittest.TestCase):
         bounds = vector_path(displays[0]).computeTightBounds()
         for actual, expected in zip(bounds, (12.7, 0, 38.1, 25.4)):
             self.assertAlmostEqual(actual, expected, places=4)
+
+    def test_default_selects_s1_even_when_template_has_another_active_device(self):
+        entries = template()
+        project = json.loads(entries['project.json'])
+        other = json.loads(entries['devices/device-MD2-1.json'])
+        other.update(id='OTHER-1', deviceCode='OTHER', extId='Other machine')
+        entries['devices/device-OTHER-1.json'] = encode(other)
+        project['modules']['devices'].append('OTHER-1')
+        project['activeDeviceId'] = 'OTHER-1'
+        entries['project.json'] = encode(project)
+        result = import_svg(entries, self.source, name='Default S1')
+        saved = json.loads(result['project.json'])
+        self.assertEqual(saved['activeDeviceId'], 'MD2-1')
+        self.assertEqual(saved['extId'], 'S1')
+        self.assertNotIn('devices/device-OTHER-1.json', result)
+        result = import_svg(entries, self.source, name='Explicit other', device='OTHER')
+        self.assertEqual(json.loads(result['project.json'])['activeDeviceId'], 'OTHER-1')
+
+    def test_default_refuses_to_relabel_another_machines_settings_as_s1(self):
+        entries = template()
+        other = json.loads(entries['devices/device-MD2-1.json'])
+        other['deviceCode'] = 'OTHER'
+        entries['devices/device-MD2-1.json'] = encode(other)
+        with self.assertRaisesRegex(ValueError, 'MD2.*S1'):
+            import_svg(entries, self.source, name='No S1 settings')
 
     def test_unsupported_svg_and_too_small_sheet_fail_instead_of_dropping_art(self):
         for fragment in ['<image href="https://example.invalid/a.png"/>', '<text>Hi</text>',

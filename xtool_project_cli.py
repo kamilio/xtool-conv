@@ -158,6 +158,7 @@ def main(argv=None):
     svg.add_argument("--from", dest="template", type=Path, required=True)
     svg.add_argument("--name", required=True)
     svg.add_argument("--sheet", type=float, nargs=2, metavar=("WIDTH_MM", "HEIGHT_MM"))
+    svg.add_argument("--device", default="MD2", help="Native device code (default: MD2, xTool S1)")
     svg.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
@@ -182,7 +183,7 @@ def main(argv=None):
                     raise ValueError(f"Revision sidecar must contain a JSON object: {provenance}")
         if args.command == "import-svg":
             from xtool_svg import import_svg
-            entries = import_svg(read_project(args.template), args.source, name=args.name, sheet=args.sheet)
+            entries = import_svg(read_project(args.template), args.source, name=args.name, sheet=args.sheet, device=args.device)
         elif args.command == "combine":
             entries = combine_layout(args.layout)
         elif args.command in {"repair", "defaults"}:
