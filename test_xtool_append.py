@@ -9,11 +9,33 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_xtool_svg import template
 from xtool_canvas import append_canvases, combine_canvases, load_canvas
 from xtool_native import STUDIO_ASAR, check_native_project
 from xtool_project import encode, read_project, validate_project, write_project
 from xtool_project_cli import main
+
+
+def template():
+    profiles = {op: {'id': op, 'processingType': op, 'values': {
+        'power': power, 'speed': speed, 'repeat': 1, 'density': 100,
+        'processingLightSource': 'blue'}} for op, power, speed in (
+        ('VECTOR_CUTTING', 100, 13), ('FILL_VECTOR_ENGRAVING', 30, 200))}
+    displays = [{'id': op, 'type': 'PATH', 'dPath': 'M0 0H10V10H0Z',
+                 'transform': [1, 0, 0, 1, 0, 0]} for op in profiles]
+    mode = {'data': {'material': 1, 'thickness': 3}, 'patches': {},
+            'profileRefs': list(profiles), 'ignoredDisplayIds': [],
+            'bindings': [{'bindingId': op, 'canvasId': 'canvas', 'mode': 'LASER_PLANE',
+                          'baseProfileId': op, 'patchIds': [], 'displayIds': [op]} for op in profiles]}
+    return {'.format': b'v2', 'meta/persistence-meta.json': b'{}',
+        'project.json': encode({'schemaMeta': {'format': 'directory'}, 'projectId': 'source',
+            'projectName': 'Source', 'activeCanvasId': 'canvas', 'activeDeviceId': 'MD2-1',
+            'modules': {'canvases': ['canvas'], 'devices': ['MD2-1']}}),
+        'canvases/canvas.json': encode({'id': 'canvas', 'title': 'Source', 'layerData': {}, 'groupData': {},
+            'chunkLayout': {'displayCount': 2, 'chunkCount': 1, 'chunkIndexes': [0]}}),
+        'canvases/canvas/displays-0.json': encode({'canvasId': 'canvas', 'chunkIndex': 0, 'displays': displays}),
+        'devices/device-MD2-1.json': encode({'id': 'MD2-1', 'deviceCode': 'MD2', 'extId': 'S1', 'power': [40],
+            'processing': {'canvas': {'id': 'canvas', 'activeMode': 'LASER_PLANE', 'modes': {'LASER_PLANE': mode}}}}),
+        'profiles.json': encode({'profiles': profiles})}
 
 
 class AppendTests(unittest.TestCase):
