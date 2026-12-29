@@ -338,9 +338,15 @@ class Cloud:
         validate_publication(entries)
         provenance = Path(source).with_suffix(Path(source).suffix + ".cloud.json")
         if not project_id and (provenance.exists() or provenance.is_symlink()):
-            raise ValueError(f"Creation requires a separate prepared file without existing cloud provenance: {provenance}")
+            raise ValueError(f"Creation requires a separate prepared file without existing cloud provenance: {provenance}. Use --replace with its cloud project ID, or recover after an uncertain save")
         if project_id and (expected_sync is None or type(expected_revision) is not int or expected_revision < 1):
             raise ValueError("Replacement requires expected_sync and expected_revision from the downloaded revision")
+        if project_id and (provenance.exists() or provenance.is_symlink()):
+            snapshot = json.loads(provenance.read_text())
+            if not isinstance(snapshot, dict) or snapshot.get("cloudProjectId") != project_id:
+                raise ValueError("Downloaded file belongs to a different cloud project")
+            if snapshot.get("cloudSyncTime") != expected_sync or snapshot.get("revision") != expected_revision:
+                raise ValueError("Replacement revision differs from the downloaded file's cloud provenance")
         project = json.loads(entries["project.json"])
         current = self.detail(project_id) if project_id else None
         if project_id and (not isinstance(current, dict) or not current.get("id") or current.get("cloudSyncTime") is None
@@ -547,7 +553,7 @@ def main():
         repair = commands.add_parser(command, help=help_text, description=help_text)
         repair.add_argument("name", help="Exact project name or cloud ID")
         repair.add_argument("-o", "--output", required=True, type=Path)
-    upload = commands.add_parser("upload", help="Create a cloud project from .xs, or explicitly replace one")
+    upload = commands.add_parser("upload", help="Upload a new local project, or use --replace for a downloaded project")
     upload.add_argument("file", type=Path)
     upload.add_argument("--name")
     upload.add_argument("--folder")
@@ -570,6 +576,7 @@ def main():
     for command in ("edit", "edit-file"):
         edit = commands.add_parser(command, help="Edit cuff names in a cloud project" if command == "edit" else "Edit names in a local .xs file")
         edit.add_argument("name", help="Exact project name or cloud ID" if command == "edit" else "Local .xs file")
+        edit.add_argument("--canvas", help="Exact canvas title or ID from inspect (default: all canvases)")
     for edit in (create, commands.choices["edit"], commands.choices["edit-file"]):
         edit.add_argument("--text", required=edit is not create)
         edit.add_argument("--match", help="Exact native text object ID or existing text to edit instead of marked cuff names")
@@ -586,8 +593,12 @@ def main():
         if hasattr(args, "max_width") and (not math.isfinite(args.max_width) or args.max_width <= 0):
             raise ValueError("--max-width must be finite and positive")
         def edit(entries):
+            canvas_id = None
+            if getattr(args, "canvas", None) is not None:
+                from xtool_project_cli import inspect_project, select
+                canvas_id = select(inspect_project(entries)["canvases"], args.canvas, "canvas", "title")
             return edit_names(entries, args.text, match=args.match, font_file=args.font_file or DEFAULT_FONT,
-                              max_width=args.max_width)[0] if args.text is not None else entries
+                              max_width=args.max_width, canvas_id=canvas_id)[0] if args.text is not None else entries
         if args.command == "edit-file":
             provenance = Path(args.name).with_suffix(Path(args.name).suffix + ".cloud.json")
             snapshot = json.loads(provenance.read_text()) if provenance.exists() else None
@@ -598,6 +609,10 @@ def main():
             write_cloud_project(entries, args.output, snapshot)
             print(json.dumps({"file": str(args.output.resolve())}))
             return
+        if args.command == "upload" and not args.replace:
+            provenance = args.file.with_suffix(args.file.suffix + ".cloud.json")
+            if provenance.exists() or provenance.is_symlink():
+                raise ValueError(f"Creation requires a separate prepared file without existing cloud provenance: {provenance}. Use --replace with its cloud project ID, or recover after an uncertain save")
         cloud = Cloud()
         if args.command == "import-svg":
             print(json.dumps(cloud.import_svg(args.file, template=args.template, name=args.name,

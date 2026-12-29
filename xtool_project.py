@@ -479,12 +479,17 @@ def set_text(display, text, font_file=DEFAULT_FONT, max_width=26):
     font.close()
 
 
-def edit_names(entries, text, *, match=None, font_file=DEFAULT_FONT, max_width=26):
+def edit_names(entries, text, *, match=None, font_file=DEFAULT_FONT, max_width=26, canvas_id=None):
     validate_project(entries)
     entries = dict(entries)
     project = json.loads(entries["project.json"])
+    canvas_ids = project["modules"]["canvases"]
+    if canvas_id is not None:
+        if canvas_id not in canvas_ids:
+            raise ValueError(f"Canvas {canvas_id!r} is not registered in project.json")
+        canvas_ids = [canvas_id]
     chunks, texts = {}, []
-    for canvas_id in project["modules"]["canvases"]:
+    for canvas_id in canvas_ids:
         canvas = json.loads(entries[f"canvases/{canvas_id}.json"])
         for index in canvas["chunkLayout"]["chunkIndexes"]:
             path = f"canvases/{canvas_id}/displays-{index}.json"

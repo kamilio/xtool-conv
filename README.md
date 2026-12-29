@@ -111,7 +111,12 @@ geometry or lost parameter values.
 
 Name editing targets objects labeled `Name — double-click to edit`. Use
 `--match "Existing text"` or an exact text-object ID from `inspect` to select a
-different object. Names stay centered and shrink to fit their stored dimensions.
+different object. Text matching and the default marked-name edits apply across
+all canvases. For an existing project, use `--canvas CANVAS_ID --match OBJECT_ID`
+to constrain `edit` or `edit-file` to one saved canvas. Canvas titles also work
+when unique. Selection preserves the saved active canvas and every other canvas.
+The Python API accepts `edit_names(entries, text, canvas_id=..., match=...)`.
+Names stay centered and shrink to fit their stored dimensions.
 Arial Rounded MT Bold is the default font. `--font-file` selects another installed
 outline font. Single-line left-to-right text and mixed scripts are supported.
 Unsupported glyphs, bidi controls, rotated, skewed or mirrored text are rejected.
@@ -237,6 +242,50 @@ Combine canvases using a JSON layout such as:
 uv run xtool-project combine --layout work/layout.json -o work/combined.xs
 ```
 
+`combine` builds a new project and remaps canvas/object IDs. Use it for new
+assemblies, not to rebuild existing canvases during an edit. To add new canvases
+to an existing project, use `append`, then upload the whole file with `--replace`:
+
+```sh
+uv run xtool-project append work/downloaded.xs --from work/additions.xs \
+  --canvas NEW_CANVAS_ID -o work/edited.xs
+```
+
+Append preserves the base project's identity, canvas bytes, processing settings,
+active canvas and revision sidecar. Only the appended artwork gets new IDs.
+For geometry edits to existing objects, `xtool_canvas.load_canvas` and
+`write_canvas` let Python callers retain the canvas and object IDs and untouched
+archive entries. Retain the revision sidecar and validate the result before save.
+
+To consolidate artwork into existing sheets, use the Python API
+`replace_canvases(base, {target_id: (source_entries, source_canvas_id)}, remove=[obsolete_ids])`.
+It retains destination project/canvas identity, titles, order, visibility and
+active canvas. Source artwork and processing settings replace only the selected
+canvases, with fresh imported object/profile IDs. Untouched canvases keep their
+exact bytes and processing. Removal is explicit and rejects the active canvas,
+unknown IDs and IDs also being replaced. It does not fetch or apply presets.
+
+```python
+import json
+from pathlib import Path
+from xtool_canvas import replace_canvases
+from xtool_cloud import validate_publication, write_cloud_project
+from xtool_project import read_project, refresh_cover
+
+result = replace_canvases(read_project("downloaded.xs"), {
+    FRONT_ID: (read_project("front.xs"), FRONT_SOURCE_ID),
+    REVERSE_ID: (read_project("reverse.xs"), REVERSE_SOURCE_ID),
+}, remove=[OBSOLETE_ID])
+refresh_cover(result)
+validate_publication(result)
+write_cloud_project(result, Path("prepared.xs"),
+                    json.loads(Path("downloaded.xs.cloud.json").read_text()))
+```
+
+The archive retains existing resources and profiles, which may be shared with
+untouched canvases. Refresh the project cover after replacement, then save the
+whole prepared package with `xtool-cloud upload prepared.xs --replace CLOUD_ID`.
+
 Source paths are relative to the layout file. Offsets are millimeters. Combine
 preserves saved per-object profiles, patches, material and thickness without
 loading or applying cloud presets. Device and canvas-wide settings must be
@@ -262,7 +311,18 @@ uv run xtool-cloud upload design.xs --name "New example"
 Selectors accept an exact name or the exact cloud ID printed by `find`. IDs
 disambiguate duplicate names. Replacement preserves the current name unless
 `--name` is explicit. Keep the downloaded `.xs.cloud.json` sidecar beside edited
-files; it records the revision used for concurrency checks.
+files; it records the revision used for concurrency checks. Upload without
+`--replace` refuses a file with cloud provenance before cloning or authentication.
+The Python upload API also rejects a sidecar naming another cloud project or
+revision. Keep the sidecar throughout editing, including when changing filenames.
+
+For each iteration, inspect the entire saved project before selecting a canvas.
+The saved active canvas is one canvas, not an inventory of the project or proof
+of which revision an open app is showing. `create` and cloud `import-svg` create
+new cloud projects. Their `--from` argument supplies a template, never a
+replacement target. Use local preparation plus `upload --replace CLOUD_ID` to
+update an existing full package. Local files are working data, not another
+version to open in Studio.
 
 `edit`, `create`, `upload`, `repair` and `defaults` under **`xtool-cloud` write to
 the cloud**. `edit-file` only writes locally. Uploads run production and native

@@ -29,3 +29,5 @@
 !/test_xtool_svg.py
 !/test_xtool_inspect.py
 !/test_xtool_append.py
+!/test_xtool_routing.py
+!/test_xtool_replace.py

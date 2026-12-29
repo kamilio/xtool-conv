@@ -420,3 +420,58 @@ def append_canvases(entries, groups):
     result['project.json'] = encode(project)
     validate_project(result)
     return result
+
+
+def replace_canvases(entries, replacements, *, remove=()):
+    """Replace {destination_id: (source_entries, source_canvas_id)} and remove IDs.
+
+    Keep the destination project identity, canvas titles/order/visibility and active
+    canvas. Unselected canvas bytes and processing stay untouched. Replacement
+    artwork and processing come from the sources, with fresh object/profile IDs.
+    Removal must be explicit and cannot include a replacement or the active canvas.
+    Inputs are not mutated. Validate native compatibility before publishing.
+    """
+    validate_project(entries)
+    project = json.loads(entries['project.json'])
+    canvas_ids = project['modules']['canvases']
+    removed = set(remove)
+    unknown = (set(replacements) | removed) - set(canvas_ids)
+    if unknown:
+        raise ValueError(f'Canvas IDs are not registered in the destination: {sorted(unknown)}')
+    if set(replacements) & removed:
+        raise ValueError('Cannot replace and remove the same canvas')
+    if project['activeCanvasId'] in removed:
+        raise ValueError('Cannot remove the active canvas')
+    groups = {target: [(source, source_id, 0, 0)] for target, (source, source_id) in replacements.items()}
+    result = append_canvases(entries, groups) if groups else dict(entries)
+    added_ids = json.loads(result['project.json'])['modules']['canvases'][len(canvas_ids):]
+    mapping = dict(zip(added_ids, replacements))
+    replacement_drawings = {}
+    for added, target in mapping.items():
+        canvas, displays = load_canvas(result, added)
+        original = json.loads(entries[f'canvases/{target}.json'])
+        canvas = _remap(canvas, {added: target})
+        for key in ('title', 'hidden'):
+            if key in original:
+                canvas[key] = original[key]
+            else:
+                canvas.pop(key, None)
+        replacement_drawings[target] = (canvas, _remap(displays, {added: target}))
+    for canvas_id in removed | set(replacements) | set(added_ids):
+        for path in list(result):
+            if path == f'canvases/{canvas_id}.json' or path.startswith(f'canvases/{canvas_id}/'):
+                del result[path]
+    for canvas, displays in replacement_drawings.values():
+        write_canvas(result, canvas, displays)
+    for device_id in project['modules']['devices']:
+        path = f'devices/device-{device_id}.json'
+        device = json.loads(result[path])
+        for added, target in mapping.items():
+            device['processing'][target] = _remap(device['processing'].pop(added), {added: target})
+        for canvas_id in removed:
+            device['processing'].pop(canvas_id)
+        result[path] = encode(device)
+    project['modules']['canvases'] = [canvas_id for canvas_id in canvas_ids if canvas_id not in removed]
+    result['project.json'] = encode(project)
+    validate_project(result)
+    return result
