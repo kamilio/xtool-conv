@@ -125,8 +125,8 @@ every existing preset. The SDK method is
 xTool stores material thickness to two decimal places. For example, 3.175 mm
 reads back as 3.18 mm. You can also add processing presets
 in Studio. Update changes only the supplied name, thickness or remark and retains
-existing presets across devices. Names update the English translation while
-retaining other translations. Delete removes the selected material and its
+existing presets across devices. Renaming updates the English name and xTool
+regenerates its other translations. Delete removes the selected material and its
 associated presets. Updates and deletion require a user-created material in your
 library. These commands do not apply a material to artwork or change saved Wood
 default values.

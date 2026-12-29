@@ -44,6 +44,7 @@ class MaterialTests(unittest.TestCase):
         if path == "/v1/studio/u-material/123":
             return deepcopy(self.record)
         if path == "/v2/studio/u-material":
+            renamed = self.record is not None and self.record["name"] != data["name"]
             self.record = deepcopy(data)
             self.record.update(id=123, rawMaterialId=123, recordId=987)
             if self.record.get("thickness") == 3.175:
@@ -54,6 +55,8 @@ class MaterialTests(unittest.TestCase):
                 preset["updatedAt"] += 1
             self.record["paraSettings"].reverse()
             self.record["nameMulti"].setdefault("zh", self.record["name"])
+            if renamed:
+                self.record["nameMulti"]["zh"] = "Regenerated translation"
             return {"id": 123, "paras": [p["id"] for p in self.record["paraSettings"]]}
         if path == "/v1/studio/u-material/batch-delete":
             self.record = None
@@ -95,14 +98,15 @@ class MaterialTests(unittest.TestCase):
         self.assertFalse(body["shareUsageStats"])
         self.assertEqual(body["thickness"], 6.35)
 
-    def test_update_preserves_presets_translations_and_metadata_for_all_devices(self):
+    def test_rename_accepts_regenerated_translations_and_preserves_presets_and_metadata(self):
         original = deepcopy(self.record)
         saved = self.library.update(123, name="Renamed", thickness=4.5, remark="")
         body = self.writes()[0][2]
         self.assertEqual(body["paraSettings"], original["paraSettings"])
         self.assertEqual(body["annotations"], original["annotations"])
         self.assertEqual(body["precautionCodes"], original["precautionCodes"])
-        self.assertEqual(body["nameMulti"], {"en": "Renamed", "zh": "示例"})
+        self.assertEqual(body["nameMulti"], {"en": "Renamed"})
+        self.assertEqual(saved["nameMulti"]["zh"], "Regenerated translation")
         self.assertEqual(body["materialId"], 123)
         self.assertEqual(body["delParas"], [])
         self.assertEqual(saved["thickness"], 4.5)
@@ -139,6 +143,7 @@ class MaterialTests(unittest.TestCase):
 
     def test_noop_does_not_save(self):
         self.assertEqual(self.library.update(123, thickness=3), self.record)
+        self.assertEqual(self.library.update(123, name="Example"), self.record)
         self.assertEqual(self.writes(), [])
 
     def test_delete_uses_list_id_not_internal_record_id_and_verifies_removal(self):

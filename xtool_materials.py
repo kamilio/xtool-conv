@@ -178,8 +178,9 @@ class Materials:
             self._unique_name(name, exclude=material_id)
         payload = deepcopy(current)
         payload.update(changes)
-        if name is not None:
-            payload["nameMulti"] = {**(current.get("nameMulti") or {}), "en": name}
+        if name is not None and name != current["name"]:
+            # xTool regenerates translations when the English name changes.
+            payload["nameMulti"] = {"en": name}
         if payload == current:
             return current
         payload.update(materialId=material_id, channel="user", deviceCode=device, delParas=[])
@@ -256,7 +257,7 @@ def main(argv=None):
     create.add_argument("name")
     update = sub.add_parser("update", help="Save metadata changes, retaining existing presets")
     update.add_argument("id", type=int)
-    update.add_argument("--name", help="Set the English display name, retaining other translations")
+    update.add_argument("--name", help="Set the English display name; xTool regenerates translations")
     for command in (create, update):
         command.add_argument("--thickness", type=float, help="Material thickness in millimeters")
         command.add_argument("--remark", help="Material notes (empty text clears them)")
