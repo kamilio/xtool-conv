@@ -7,7 +7,7 @@ assembly, validation and cloud file operations. No command controls the laser.
 | --- | --- |
 | `xtool-conv` | Render monochrome PNG previews |
 | `xtool-project` | Inspect, validate, repair, combine canvases and build flip jigs |
-| `xtool-cloud` | Find, download, edit, upload and verify cloud projects |
+| `xtool-cloud` | Find, inspect, download, edit, upload and verify cloud projects |
 | `xtool-materials` | Manage cloud material entries and inspect their presets |
 
 ```text
@@ -61,6 +61,37 @@ same arguments except `--folder`. `--from` then names a local `.xs` file.
 The Python entry points are `xtool_svg.import_svg(entries, source, name=..., sheet=...)`
 and `Cloud().import_svg(source, template=..., name=..., output=..., sheet=..., folder=...)`.
 
+## Inspect saved cloud placement
+
+```sh
+uv run xtool-cloud inspect "CLOUD_ID"
+uv run xtool-cloud inspect "CLOUD_ID" --canvas "Back"
+```
+
+`inspect` accepts an exact project name or cloud ID and prints JSON with the
+downloaded revision, sync timestamp, saved active canvas ID and every canvas's
+objects and effective processing settings. `--canvas` selects an exact canvas
+title or ID without changing the saved active canvas. Duplicate titles require
+an ID. The Python API is `Cloud().inspect(name_or_id, canvas=None)`.
+
+Object `x`, `y`, `width`, `height` and `transform` retain the stored values.
+`transformed_bounds` gives computed canvas-coordinate bounds in millimeters from
+the saved vector paths, including referenced paths and text glyph transforms.
+These bounds use Skia floating-point precision. Bitmap bounds come from traced
+ink contours and are labeled as approximations by `bounds_source: "traced bitmap"`.
+Unsupported or missing geometry has null bounds with a `bounds_error`, while its
+saved dimensions remain available. Hidden and excluded objects are included with
+`enabled: false`. Processing values include profile values and ordered patch
+overrides for each canvas's active mode.
+
+```text
+cloud revision → disposable download → saved geometry + settings → JSON
+```
+
+This command only reads the cloud and removes its temporary download. It reports
+saved project geometry, not live machine-job placement or unsaved editor changes.
+It does not establish physical flip alignment or perform native validation.
+
 ## Local files
 
 ```sh
@@ -71,7 +102,8 @@ uv run xtool-conv design.xs -o work/previews
 uv run xtool-cloud edit-file design.xs --text "Example" --max-width 26 -o work/edited.xs
 ```
 
-`inspect` checks structure and lists canvas/object IDs, text, bounds and effective
+`inspect` checks structure and lists canvas/object IDs, text, saved dimensions,
+transforms, computed bounds and effective
 processing parameters. `validate` also checks enabled artwork and native
 load/save preservation. `repair` fixes known metadata and shared profile/patch
 references while preserving processing values. It refuses to guess missing

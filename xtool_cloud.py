@@ -304,6 +304,25 @@ class Cloud:
         })
         return detail
 
+    def inspect(self, name, *, canvas=None):
+        """Inspect saved cloud geometry, not live machine-job placement."""
+        from xtool_project import read_project
+        from xtool_project_cli import inspect_project, select
+
+        project_id = self.resolve(name)["cloudProjectId"]
+        with tempfile.TemporaryDirectory(prefix=".xtool-inspect-", dir=Path.cwd()) as temporary:
+            source = Path(temporary) / "source.xs"
+            detail = self.download(project_id, source)
+            report = inspect_project(read_project(source))
+        if canvas is not None:
+            canvas_id = select(report["canvases"], canvas, "canvas", "title")
+            report["canvases"] = [item for item in report["canvases"] if item["id"] == canvas_id]
+            report["selected_canvas_id"] = canvas_id
+        return {"cloudProjectId": project_id, "name": detail["name"],
+                "revision": detail["revision"], "cloudSyncTime": detail["cloudSyncTime"],
+                "check": "structure only", "placement": "saved cloud geometry, not live machine-job placement",
+                **report}
+
     def upload(self, source, *, name=None, project_id=None, expected_sync=None, expected_revision=None, folder_id=None):
         from xtool_manifest import MAX_FILES, MAX_FILE_BYTES, MAX_PROJECT_BYTES
         from xtool_project import read_project
@@ -516,6 +535,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     find = commands.add_parser("find", help="Find cloud projects by partial name")
     find.add_argument("name", nargs="?", default="")
+    inspect = commands.add_parser("inspect", help="Inspect saved cloud geometry and processing settings",
+                                  description="Inspect saved cloud geometry, not live machine-job placement")
+    inspect.add_argument("name", help="Exact project name or cloud ID")
+    inspect.add_argument("--canvas", help="Exact canvas title or ID (default: all canvases)")
     download = commands.add_parser("download", help="Download a project by exact name or cloud ID to .xs")
     download.add_argument("name", help="Exact project name or cloud ID")
     download.add_argument("-o", "--output", required=True, type=Path)
@@ -582,6 +605,8 @@ def main():
         elif args.command == "find":
             for item in cloud.find(args.name):
                 print(json.dumps({key: item.get(key) for key in ("name", "cloudProjectId", "contentType", "size")}, ensure_ascii=False))
+        elif args.command == "inspect":
+            print(json.dumps(cloud.inspect(args.name, canvas=args.canvas), ensure_ascii=False))
         elif args.command == "download":
             project = cloud.resolve(args.name)
             detail = cloud.download(project["cloudProjectId"], args.output)

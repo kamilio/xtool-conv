@@ -1,10 +1,11 @@
 """Validate and assemble editable native xTool projects through local files."""
 
 import argparse
+from io import BytesIO
 import json
 import math
 from pathlib import Path
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from xtool_canvas import combine_canvases, load_canvas
 from xtool_checks import validate_processing_project
@@ -29,52 +30,66 @@ def select(items, value, kind, name_key):
 
 
 def inspect_project(entries):
-    from xtool_conv import visible
+    from xtool_conv import bitmap_path, vector_path, visible
+
+    def geometry(display, archive):
+        try:
+            path = bitmap_path(display, archive) if display['type'] == 'BITMAP' else vector_path(display, archive)
+            if path.isEmpty():
+                raise ValueError("Empty geometry")
+            bounds = path.computeTightBounds()
+            return {"transformed_bounds": {"x": bounds.left(), "y": bounds.top(),
+                    "width": bounds.width(), "height": bounds.height()},
+                    "bounds_source": "traced bitmap" if display['type'] == 'BITMAP' else "saved vector geometry"}
+        except (ValueError, KeyError, ZeroDivisionError) as error:
+            return {"transformed_bounds": None, "bounds_error": str(error)}
 
     project = json.loads(entries["project.json"])
     device = json.loads(entries[f"devices/device-{project['activeDeviceId']}.json"])
     profiles = json.loads(entries["profiles.json"])["profiles"]
     canvases = []
-    for canvas_id in project["modules"]["canvases"]:
-        canvas, displays = load_canvas(entries, canvas_id)
-        processing = device["processing"][canvas_id]
-        mode = processing["modes"][processing["activeMode"]]
-        active_profiles = {**profiles, **mode.get("profiles", {})}
-        assignments = {display["id"]: [] for display in displays}
-        for binding in mode.get("bindings", []):
-            if binding.get("shadowOf") or not assignments.keys() & set(binding.get("displayIds", [])):
-                continue
-            profile = active_profiles[binding["baseProfileId"]]
-            values = {"processingType": profile["processingType"], **profile.get("values", {})}
-            material = {}
-            for patch_id in binding.get("patchIds", []):
-                patch = mode["patches"][patch_id]
-                values.update(patch.get("overrides", {}))
-                material.update(patch.get("material") or {})
-            for key in ("materialType", "materialId", "paramSource", "paramSchemeId", "planType"):
-                if key in values:
-                    material[key] = values[key]
-            assignment = {"bindingId": binding["bindingId"], "values": {
-                key: values[key] for key in ("processingType", "power", "speed", "repeat", "density", "processingLightSource")
-                if key in values}}
-            if material:
-                assignment["material"] = material
-            for display_id in binding.get("displayIds", []):
-                if display_id in assignments:
-                    assignments[display_id].append(assignment)
-        ignored = set(mode.get("ignoredDisplayIds", []))
-        mode_data = mode.get("data") or {}
-        canvases.append({"id": canvas_id, "title": canvas.get("title") or canvas_id, "hidden": canvas.get("hidden", False),
-                         "processing": {"activeMode": processing["activeMode"], "data": {
-                             key: mode_data[key] for key in ("material", "thickness", "pathPlanning", "fillPlanning", "isProcessByLayer")
-                             if key in mode_data}},
-                         "displays": len(displays), "objects": [
-                             {"id": display["id"], "name": display.get("name", ""), "type": display["type"],
-                              **({"text": display["text"]} if display["type"] == "TEXT" and "text" in display else {}),
-                              **{key: display[key] for key in ("x", "y", "width", "height") if key in display},
-                              "enabled": not canvas.get("hidden", False) and visible(display, canvas, ignored),
-                              "processing": assignments[display["id"]]}
-                             for display in displays]})
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    with ZipFile(data) as archive:
+        for canvas_id in project["modules"]["canvases"]:
+            canvas, displays = load_canvas(entries, canvas_id)
+            processing = device["processing"][canvas_id]
+            mode = processing["modes"][processing["activeMode"]]
+            active_profiles = {**profiles, **mode.get("profiles", {})}
+            assignments = {display["id"]: [] for display in displays}
+            for binding in mode.get("bindings", []):
+                if binding.get("shadowOf") or not assignments.keys() & set(binding.get("displayIds", [])):
+                    continue
+                profile = active_profiles[binding["baseProfileId"]]
+                values = {"processingType": profile["processingType"], **profile.get("values", {})}
+                material = {}
+                for patch_id in binding.get("patchIds", []):
+                    patch = mode["patches"][patch_id]
+                    values.update(patch.get("overrides", {}))
+                    material.update(patch.get("material") or {})
+                for key in ("materialType", "materialId", "paramSource", "paramSchemeId", "planType"):
+                    if key in values:
+                        material[key] = values[key]
+                assignment = {"bindingId": binding["bindingId"], "values": values}
+                if material:
+                    assignment["material"] = material
+                for display_id in binding.get("displayIds", []):
+                    if display_id in assignments:
+                        assignments[display_id].append(assignment)
+            ignored = set(mode.get("ignoredDisplayIds", []))
+            mode_data = mode.get("data") or {}
+            canvases.append({"id": canvas_id, "title": canvas.get("title") or canvas_id, "hidden": canvas.get("hidden", False),
+                             "processing": {"activeMode": processing["activeMode"], "data": mode_data},
+                             "displays": len(displays), "objects": [
+                                 {"id": display["id"], "name": display.get("name", ""), "type": display["type"],
+                                  **({"text": display["text"]} if display["type"] == "TEXT" and "text" in display else {}),
+                                  **{key: display[key] for key in ("x", "y", "width", "height", "transform") if key in display},
+                                  **geometry(display, archive),
+                                  "enabled": not canvas.get("hidden", False) and visible(display, canvas, ignored),
+                                  "processing": assignments[display["id"]]}
+                                 for display in displays]})
     return {"project": project.get("projectName") or project.get("projectId", ""),
             "active_canvas_id": project["activeCanvasId"], "canvases": canvases}
 
