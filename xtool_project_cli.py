@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from xtool_canvas import combine_canvases, load_canvas
+from xtool_canvas import append_canvases, combine_canvases, load_canvas
 from xtool_checks import validate_processing_project
 from xtool_cloud import write_cloud_project
 from xtool_jig import add_flip_jig
@@ -164,6 +164,11 @@ def main(argv=None):
     combine = commands.add_parser("combine", help="Assemble source canvases at the placements in a JSON layout")
     combine.add_argument("--layout", required=True, type=Path)
     combine.add_argument("-o", "--output", required=True, type=Path)
+    append = commands.add_parser("append", help="Append source canvases while preserving the existing project and settings")
+    append.add_argument("source", type=Path)
+    append.add_argument("--from", dest="additions", required=True, type=Path)
+    append.add_argument("--canvas", action="append", required=True, help="Source canvas title or ID, repeat for multiple canvases")
+    append.add_argument("-o", "--output", required=True, type=Path)
     svg = commands.add_parser("import-svg", help="Import a laser SVG using a local project's processing settings")
     svg.add_argument("source", type=Path)
     svg.add_argument("--from", dest="template", type=Path, required=True)
@@ -186,7 +191,7 @@ def main(argv=None):
                 raise ValueError(f"Output revision sidecar already exists: {sidecar}")
         extra = {}
         snapshot = None
-        if args.command in {"jig", "repair", "defaults"}:
+        if args.command in {"jig", "repair", "defaults", "append"}:
             provenance = args.source.with_suffix(args.source.suffix + ".cloud.json")
             if provenance.exists():
                 snapshot = json.loads(provenance.read_text())
@@ -210,6 +215,17 @@ def main(argv=None):
             if args.command == "inspect":
                 print(json.dumps({"file": str(args.source.resolve()), "check": "structure only", **inspect_project(entries)}, ensure_ascii=False))
                 return
+            if args.command == "append":
+                additions = read_project(args.additions)
+                canvases = inspect_project(additions)["canvases"]
+                groups = {}
+                for value in args.canvas:
+                    canvas_id = select(canvases, value, "canvas", "title")
+                    title = next(canvas['title'] for canvas in canvases if canvas['id'] == canvas_id)
+                    if title in groups:
+                        raise ValueError(f"Appended canvas titles must be unique: {title!r}")
+                    groups[title] = [(additions, canvas_id, 0, 0)]
+                entries = append_canvases(entries, groups)
             if args.command == "jig":
                 canvas_id = select(inspect_project(entries)["canvases"], args.canvas, "canvas", "title")
                 _, displays = load_canvas(entries, canvas_id)

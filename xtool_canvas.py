@@ -5,7 +5,7 @@ import json
 from pathlib import PurePosixPath
 from uuid import uuid4
 
-from xtool_project import clone_project, encode
+from xtool_project import clone_project, encode, validate_project
 from xtool_repair import repair_project
 
 
@@ -374,3 +374,49 @@ def combine_canvases(groups, name):
     # Different source modes may originally share IDs. Keep each output context
     # independent so Studio's global patch deduplication cannot join them later.
     return repair_project(result)[0]
+
+
+def append_canvases(entries, groups):
+    """Return a project with new canvases appended, preserving existing entries.
+
+    groups uses combine_canvases' {title: [(source_entries, canvas_id, dx, dy)]}
+    format. Only additions are copied/remapped/repaired. Existing canvas bytes,
+    project identity, active canvas, cover, profiles and processing are retained.
+    All sources must share the base project's devices and device configuration.
+    Neither the base nor source mappings are mutated. Validate native compatibility
+    before publishing the returned project.
+    """
+    validate_project(entries)
+    project = json.loads(entries['project.json'])
+    additions = combine_canvases(groups, project.get('projectName', ''))
+    added_project = json.loads(additions['project.json'])
+    if (added_project['modules']['devices'] != project['modules']['devices']
+            or added_project['activeDeviceId'] != project['activeDeviceId']):
+        raise ValueError('Cannot append canvases with different devices')
+    result = dict(entries)
+    for device_id in project['modules']['devices']:
+        path = f'devices/device-{device_id}.json'
+        device = json.loads(entries[path])
+        added_device = json.loads(additions[path])
+        if {k: v for k, v in device.items() if k != 'processing'} != {
+                k: v for k, v in added_device.items() if k != 'processing'}:
+            raise ValueError(f'Device configuration differs for {device_id}')
+        if device['processing'].keys() & added_device['processing'].keys():
+            raise ValueError('Appended canvas IDs collide with existing processing')
+        device['processing'].update(added_device['processing'])
+        result[path] = encode(device)
+    profiles = json.loads(entries['profiles.json'])
+    added_profiles = json.loads(additions['profiles.json'])['profiles']
+    if profiles['profiles'].keys() & added_profiles.keys():
+        raise ValueError('Appended profile IDs collide with existing profiles')
+    profiles['profiles'].update(added_profiles)
+    result['profiles.json'] = encode(profiles)
+    for path, data in additions.items():
+        if path.startswith(('canvases/', 'resources/')):
+            if path in result:
+                raise ValueError(f'Appended archive path already exists: {path}')
+            result[path] = data
+    project['modules']['canvases'].extend(added_project['modules']['canvases'])
+    result['project.json'] = encode(project)
+    validate_project(result)
+    return result

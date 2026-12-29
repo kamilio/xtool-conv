@@ -27,5 +27,5 @@
 !/test_xtool_materials.py
 !/xtool_svg.py
 !/test_xtool_svg.py
-
 !/test_xtool_inspect.py
+!/test_xtool_append.py
