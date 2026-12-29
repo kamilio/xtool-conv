@@ -153,6 +153,12 @@ def main(argv=None):
     combine = commands.add_parser("combine", help="Assemble source canvases at the placements in a JSON layout")
     combine.add_argument("--layout", required=True, type=Path)
     combine.add_argument("-o", "--output", required=True, type=Path)
+    svg = commands.add_parser("import-svg", help="Import a laser SVG using a local project's processing settings")
+    svg.add_argument("source", type=Path)
+    svg.add_argument("--from", dest="template", type=Path, required=True)
+    svg.add_argument("--name", required=True)
+    svg.add_argument("--sheet", type=float, nargs=2, metavar=("WIDTH_MM", "HEIGHT_MM"))
+    svg.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "presets":
@@ -174,7 +180,10 @@ def main(argv=None):
                 snapshot = json.loads(provenance.read_text())
                 if not isinstance(snapshot, dict):
                     raise ValueError(f"Revision sidecar must contain a JSON object: {provenance}")
-        if args.command == "combine":
+        if args.command == "import-svg":
+            from xtool_svg import import_svg
+            entries = import_svg(read_project(args.template), args.source, name=args.name, sheet=args.sheet)
+        elif args.command == "combine":
             entries = combine_layout(args.layout)
         elif args.command in {"repair", "defaults"}:
             entries, changes = repair_project(read_archive(args.source))

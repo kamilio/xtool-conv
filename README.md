@@ -30,6 +30,35 @@ Native validation requires Node.js 22+ and xTool Studio **1.9.11** installed at
 installed modules. It does not launch Studio. Unsupported versions fail
 explicitly. Vendor modules, binaries and fonts are not distributed here.
 
+## SVG to cloud
+
+Import a laser SVG directly into a new cloud project using your signed-in Studio
+account. Select an existing cloud project whose active canvas has the material,
+device and processing settings you want to reuse:
+
+```sh
+uv run xtool-cloud import-svg design.svg --from "Existing laser project" \
+  --name "New board" --sheet 457.2 304.8 --folder Christmas -o work/board.xs
+```
+
+Black filled paths become engraving objects. Unfilled stroked paths become cuts.
+SVG physical dimensions, nested transforms and path holes are retained. `--sheet`
+centers the SVG canvas at its original scale and adds a locked sheet outline
+excluded from processing. Engraving runs before cuts. Import rejects a sheet
+that is too small, ambiguous template settings, and unsupported artwork such as
+text, images, clipping, white overlays or dashed strokes. Convert those to plain
+paths first. Supported SVG containers are `svg` and `g`, with `path` artwork.
+
+The command validates the native project, uploads it, and reads back the saved
+cloud bytes. It retains the prepared `.xs` and any reservation receipt if the
+save fails. Use `xtool-cloud recover FILE` before considering another upload.
+Authentication reuses Studio's session and never writes tokens into the project.
+
+For a local template and local output, use `xtool-project import-svg` with the
+same arguments except `--folder`. `--from` then names a local `.xs` file.
+The Python entry points are `xtool_svg.import_svg(entries, source, name=..., sheet=...)`
+and `Cloud().import_svg(source, template=..., name=..., output=..., sheet=..., folder=...)`.
+
 ## Local files
 
 ```sh
@@ -80,12 +109,21 @@ The following commands **write to the cloud material library**:
 
 ```sh
 uv run xtool-materials create "Example plywood" --thickness 3 --remark "Supplier notes"
+uv run xtool-materials add-preset MATERIAL_ID Cut --from-preset PRESET_ID --power 70 --speed 15
 uv run xtool-materials update MATERIAL_ID --thickness 3.2
 uv run xtool-materials update MATERIAL_ID --name "Renamed plywood"
 uv run xtool-materials delete MATERIAL_ID
 ```
 
-Create adds a material without processing presets. Add its processing presets
+Create adds a material without processing presets. `add-preset` copies an
+unattached preset ID from `presets 0`, changing only power (percent) and speed
+(mm/s). It retains the operation, device, passes and other native parameters,
+without changing the original preset. It verifies the new record and preserves
+every existing preset. The SDK method is
+`Materials().add_preset(material_id, name, source_id=..., power=..., speed=...)`.
+
+xTool stores material thickness to two decimal places. For example, 3.175 mm
+reads back as 3.18 mm. You can also add processing presets
 in Studio. Update changes only the supplied name, thickness or remark and retains
 existing presets across devices. Names update the English translation while
 retaining other translations. Delete removes the selected material and its

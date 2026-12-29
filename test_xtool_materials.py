@@ -46,7 +46,11 @@ class MaterialTests(unittest.TestCase):
         if path == "/v2/studio/u-material":
             self.record = deepcopy(data)
             self.record.update(id=123, rawMaterialId=123, recordId=987)
+            if self.record.get("thickness") == 3.175:
+                self.record["thickness"] = 3.18
             for preset in self.record["paraSettings"]:
+                if "id" not in preset:
+                    preset.update(id=300, createdAt=1, updatedAt=1, power=preset["rawData"]["power"])
                 preset["updatedAt"] += 1
             self.record["paraSettings"].reverse()
             self.record["nameMulti"].setdefault("zh", self.record["name"])
@@ -55,7 +59,10 @@ class MaterialTests(unittest.TestCase):
             self.record = None
             return None
         if path == "/v2/studio/get/material/process-plan":
-            return [{"id": 201, "rawData": {"power": 20, "speed": 10, "repeat": 2}}]
+            return [{"id": 201, "rawData": {"power": 20, "speed": 10, "repeat": 2},
+                     "deviceMode": {"code": "MD2"}, "laserPower": {"code": "40"},
+                     "laserSource": {"code": "blue"}, "processingMode": {"code": "LASER_PLANE"},
+                     "processingType": {"code": "VECTOR_CUTTING"}, "processHead": {"code": "LASER"}}]
         raise AssertionError(path)
 
     def writes(self):
@@ -101,6 +108,34 @@ class MaterialTests(unittest.TestCase):
         self.assertEqual(saved["thickness"], 4.5)
         self.assertEqual(saved["remark"], "")
         self.assertEqual([call[0] for call in self.calls].count("/v1/studio/u-material/123"), 3)
+
+    def test_material_thickness_readback_accepts_server_two_decimal_rounding(self):
+        saved = self.library.create("Eighth inch", thickness=3.175)
+        self.assertEqual(saved["thickness"], 3.18)
+        self.assertEqual(self.writes()[0][2]["thickness"], 3.175)
+
+    def test_add_preset_clones_native_context_and_changes_only_requested_values(self):
+        previous = deepcopy(self.record["paraSettings"])
+        saved = self.library.add_preset(123, "Cut", source_id=201, power=70, speed=15)
+        payload = self.writes()[0][2]
+        self.assertEqual(payload["paraSettings"][:-1], previous)
+        preset = payload["paraSettings"][-1]
+        self.assertNotIn("id", preset)
+        self.assertEqual(preset["rawData"], {"power": 70, "speed": 15, "repeat": 2})
+        self.assertEqual(preset["processingTypeCode"], "VECTOR_CUTTING")
+        self.assertEqual(preset["laserPowerCode"], "40")
+        self.assertEqual(len(saved["paraSettings"]), 3)
+
+    def test_add_preset_rejects_duplicate_name_bad_values_and_missing_source(self):
+        for power, speed in [(101, 15), (-1, 15), (70, 0), (True, 15), (70, float('nan'))]:
+            with self.subTest(power=power, speed=speed), self.assertRaises(ValueError):
+                self.library.add_preset(123, "Cut", source_id=201, power=power, speed=speed)
+        self.assertEqual(self.calls, [])
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            self.library.add_preset(123, "Example settings", source_id=201, power=70, speed=15)
+        with self.assertRaisesRegex(ValueError, 'source preset'):
+            self.library.add_preset(123, "Cut", source_id=999, power=70, speed=15)
+        self.assertEqual(self.writes(), [])
 
     def test_noop_does_not_save(self):
         self.assertEqual(self.library.update(123, thickness=3), self.record)

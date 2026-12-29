@@ -190,6 +190,29 @@ class Cloud:
     def __init__(self, token=None):
         self.token = token or studio_session()
 
+    def import_svg(self, source, *, template, name, output, sheet=None, folder=None):
+        """Create, validate and upload an SVG using a cloud project's settings."""
+        from xtool_project import read_project
+        from xtool_svg import import_svg
+        output = Path(output)
+        for path in (output, output.with_suffix(output.suffix + ".cloud.json")):
+            if path.exists() or path.is_symlink():
+                raise ValueError(f"Output already exists: {path}")
+        project = self.resolve(template)
+        folder_id = self.folder(folder) if folder else None
+        with tempfile.TemporaryDirectory(prefix=".xtool-svg-", dir=Path.cwd()) as temporary:
+            downloaded = Path(temporary) / "source.xs"
+            self.download(project["cloudProjectId"], downloaded)
+            entries = import_svg(read_project(downloaded), source, name=name, sheet=sheet)
+        validate_publication(entries)
+        write_cloud_project(entries, output, None)
+        try:
+            result = self.upload(output, name=name, folder_id=folder_id)
+        except Exception as error:
+            message = str(error) if isinstance(error, (ValueError, OSError)) else type(error).__name__
+            raise ValueError(f"{message}. Prepared project retained at: {output.resolve()}") from None
+        return {**result, "file": str(output.resolve())}
+
     def api(self, path, *, method="GET", data=None, params=None):
         url = API + path
         if params:
@@ -506,6 +529,13 @@ def main():
     upload.add_argument("--name")
     upload.add_argument("--folder")
     upload.add_argument("--replace", metavar="NAME_OR_ID", help="Replace the project selected by exact name or cloud ID")
+    svg = commands.add_parser("import-svg", help="Import a laser SVG and save a new cloud project")
+    svg.add_argument("file", type=Path)
+    svg.add_argument("--from", dest="template", required=True, help="Cloud project name or ID supplying processing settings")
+    svg.add_argument("--name", required=True)
+    svg.add_argument("--sheet", type=float, nargs=2, metavar=("WIDTH_MM", "HEIGHT_MM"))
+    svg.add_argument("--folder")
+    svg.add_argument("-o", "--output", type=Path, required=True)
     recover = commands.add_parser("recover", help="Verify a committed save using cloud reads only",
                                   description="Verify a committed save using cloud reads only")
     recover.add_argument("file", type=Path)
@@ -545,7 +575,10 @@ def main():
             print(json.dumps({"file": str(args.output.resolve())}))
             return
         cloud = Cloud()
-        if args.command == "find":
+        if args.command == "import-svg":
+            print(json.dumps(cloud.import_svg(args.file, template=args.template, name=args.name,
+                                             output=args.output, sheet=args.sheet, folder=args.folder)))
+        elif args.command == "find":
             for item in cloud.find(args.name):
                 print(json.dumps({key: item.get(key) for key in ("name", "cloudProjectId", "contentType", "size")}, ensure_ascii=False))
         elif args.command == "download":

@@ -2,6 +2,7 @@
 
 import argparse
 from copy import deepcopy
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import math
 import sys
@@ -122,7 +123,11 @@ class Materials:
             for key in ("name", "thickness", "remark", "image", "precautionCodes",
                         "categoryCode", "secondCategoryCode", "color", "brandSupplier", "saleUrl",
                         "annotations", "shareUsageStats"):
-                if key in payload and saved.get(key) != payload[key]:
+                expected = payload.get(key)
+                if key == "thickness" and expected is not None:
+                    # The service stores millimeters with two decimal places.
+                    expected = float(Decimal(str(expected)).quantize(Decimal(".01"), rounding=ROUND_HALF_UP))
+                if key in payload and saved.get(key) != expected:
                     raise ValueError(f"Saved material {key} did not match")
             if (not isinstance(saved.get("nameMulti"), dict) or any(
                     saved["nameMulti"].get(key) != value for key, value in payload.get("nameMulti", {}).items())):
@@ -131,7 +136,20 @@ class Materials:
             def settings(records):
                 return {record["id"]: {k: v for k, v in record.items() if k not in ("createdAt", "updatedAt")}
                         for record in records}
-            if settings(saved["paraSettings"]) != settings(payload["paraSettings"]):
+            existing = [record for record in payload["paraSettings"] if record.get("id")]
+            existing_ids = {record["id"] for record in existing}
+            retained = [record for record in saved["paraSettings"] if record["id"] in existing_ids]
+            if settings(retained) != settings(existing):
+                raise ValueError("Saved material presets did not match")
+            added = [record for record in saved["paraSettings"] if record["id"] not in existing_ids]
+            for record in payload["paraSettings"]:
+                if record.get("id"):
+                    continue
+                matches = [item for item in added if all(item.get(k) == v for k, v in record.items())]
+                if len(matches) != 1:
+                    raise ValueError("Saved material presets did not match")
+                added.remove(matches[0])
+            if added:
                 raise ValueError("Saved material presets did not match")
         except ValueError as error:
             raise ValueError(f"Material {result['id']} was saved but verification failed: {error}. "
@@ -185,6 +203,37 @@ class Materials:
             raise ValueError(f"Deletion of material {material_id} was submitted but could not be verified: {error}") from None
         return {"id": material_id, "deleted": True}
 
+    def add_preset(self, material_id, name, *, source_id, power, speed, device="MD2"):
+        """Copy an unattached native preset into a material with new power/speed."""
+        _id(material_id)
+        _id(source_id)
+        _changes(name=name)
+        if (type(power) not in (int, float) or not math.isfinite(power) or not 0 <= power <= 100
+                or type(speed) not in (int, float) or not math.isfinite(speed) or speed <= 0):
+            raise ValueError("Power must be 0–100 percent and speed must be positive mm/s")
+        current = self._owned(material_id)
+        if any(p.get("name", "").casefold() == name.casefold() for p in current["paraSettings"]):
+            raise ValueError("A preset with this name already exists in the material")
+        sources = [p for p in self.presets(0, device=device) if p.get("id") == source_id]
+        if len(sources) != 1 or not isinstance(sources[0].get("rawData"), dict):
+            raise ValueError("Cannot find the source preset in the device's unattached presets")
+        source = sources[0]
+        record = {"name": name, "source": "editor", "isDefault": False, "effectImage": "",
+                  "rawData": {**source["rawData"], "power": power, "speed": speed}}
+        for target, key in (("deviceCode", "deviceMode"), ("laserPowerCode", "laserPower"),
+                            ("laserSourceCode", "laserSource"), ("processingModeCode", "processingMode"),
+                            ("processingTypeCode", "processingType"), ("processHead", "processHead")):
+            value = (source.get(key) or {}).get("code")
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"Source preset is missing {key}.code")
+            record[target] = value
+        payload = deepcopy(current)
+        payload["paraSettings"].append(record)
+        payload.update(materialId=material_id, channel="user", deviceCode=device, delParas=[])
+        if self.show(material_id) != current:
+            raise ValueError("Material changed while preparing the preset. Read it again before saving")
+        return self._save(payload)
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Manage Studio cloud materials. JSON output. No laser control.")
@@ -196,6 +245,13 @@ def main(argv=None):
     presets = sub.add_parser("presets", help="Read processing presets (material 0 = unattached saved presets)")
     presets.add_argument("id", type=int, nargs="?", default=0)
     presets.add_argument("--device", default="MD2", help="Native device code (default: MD2, xTool S1)")
+    preset = sub.add_parser("add-preset", help="Copy a saved preset into a material with new power and speed")
+    preset.add_argument("id", type=int, help="Material ID")
+    preset.add_argument("name")
+    preset.add_argument("--from-preset", dest="source_id", type=int, required=True, help="Unattached preset ID from presets 0")
+    preset.add_argument("--power", type=float, required=True, help="Laser power in percent")
+    preset.add_argument("--speed", type=float, required=True, help="Speed in mm/s")
+    preset.add_argument("--device", default="MD2")
     create = sub.add_parser("create", help="Create a cloud material without processing presets")
     create.add_argument("name")
     update = sub.add_parser("update", help="Save metadata changes, retaining existing presets")
@@ -216,6 +272,9 @@ def main(argv=None):
             result = library.show(args.id)
         elif args.command == "presets":
             result = library.presets(args.id, device=args.device)
+        elif args.command == "add-preset":
+            result = library.add_preset(args.id, args.name, source_id=args.source_id,
+                                        power=args.power, speed=args.speed, device=args.device)
         elif args.command == "create":
             result = library.create(args.name, thickness=args.thickness, remark=args.remark or "", device=args.device)
         elif args.command == "update":
