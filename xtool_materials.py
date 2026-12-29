@@ -204,6 +204,36 @@ class Materials:
             raise ValueError(f"Deletion of material {material_id} was submitted but could not be verified: {error}") from None
         return {"id": material_id, "deleted": True}
 
+    def update_preset(self, material_id, preset_id, *, power=None, speed=None, device="MD2"):
+        """Change an existing preset's power/speed, preserving its native record."""
+        _id(material_id)
+        _id(preset_id)
+        if power is None and speed is None:
+            raise ValueError("Specify power or speed to update")
+        if power is not None and (type(power) not in (int, float)
+                                  or not math.isfinite(power) or not 0 <= power <= 100):
+            raise ValueError("Power must be 0–100 percent")
+        if speed is not None and (type(speed) not in (int, float)
+                                  or not math.isfinite(speed) or speed <= 0):
+            raise ValueError("Speed must be positive finite mm/s")
+        current = self._owned(material_id)
+        payload = deepcopy(current)
+        preset = next((p for p in payload["paraSettings"] if p["id"] == preset_id), None)
+        if preset is None or preset.get("deviceCode") != device:
+            raise ValueError("Cannot find the preset in this material for the requested device")
+        if not isinstance(preset.get("rawData"), dict):
+            raise ValueError("Preset is missing native rawData")
+        if power is not None:
+            preset["rawData"]["power"] = power
+        if speed is not None:
+            preset["rawData"]["speed"] = speed
+        if payload == current:
+            return current
+        payload.update(materialId=material_id, channel="user", deviceCode=device, delParas=[])
+        if self.show(material_id) != current:
+            raise ValueError("Material changed while preparing the preset update. Read it again before saving")
+        return self._save(payload)
+
     def add_preset(self, material_id, name, *, source_id, power, speed, device="MD2"):
         """Copy an unattached native preset into a material with new power/speed."""
         _id(material_id)
@@ -253,6 +283,12 @@ def main(argv=None):
     preset.add_argument("--power", type=float, required=True, help="Laser power in percent")
     preset.add_argument("--speed", type=float, required=True, help="Speed in mm/s")
     preset.add_argument("--device", default="MD2")
+    preset_update = sub.add_parser("update-preset", help="Change an existing material preset's power or speed")
+    preset_update.add_argument("id", type=int, help="Material ID")
+    preset_update.add_argument("preset_id", type=int, help="Existing preset ID")
+    preset_update.add_argument("--power", type=float, help="Laser power in percent")
+    preset_update.add_argument("--speed", type=float, help="Speed in mm/s")
+    preset_update.add_argument("--device", default="MD2")
     create = sub.add_parser("create", help="Create a cloud material without processing presets")
     create.add_argument("name")
     update = sub.add_parser("update", help="Save metadata changes, retaining existing presets")
@@ -276,6 +312,9 @@ def main(argv=None):
         elif args.command == "add-preset":
             result = library.add_preset(args.id, args.name, source_id=args.source_id,
                                         power=args.power, speed=args.speed, device=args.device)
+        elif args.command == "update-preset":
+            result = library.update_preset(args.id, args.preset_id, power=args.power,
+                                          speed=args.speed, device=args.device)
         elif args.command == "create":
             result = library.create(args.name, thickness=args.thickness, remark=args.remark or "", device=args.device)
         elif args.command == "update":

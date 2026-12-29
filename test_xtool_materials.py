@@ -141,6 +141,60 @@ class MaterialTests(unittest.TestCase):
             self.library.add_preset(123, "Cut", source_id=999, power=70, speed=15)
         self.assertEqual(self.writes(), [])
 
+    def test_update_preset_preserves_ids_translations_metadata_and_other_devices(self):
+        # Exercise power-only, speed-only and combined edits against the whole record.
+        for changes in ({"power": 75}, {"speed": 15}, {"power": 0, "speed": 15}):
+            with self.subTest(changes=changes):
+                self.record = material()
+                self.calls.clear()
+                original = deepcopy(self.record)
+                saved = self.library.update_preset(123, 201, **changes)
+                expected = deepcopy(original)
+                expected["paraSettings"][0]["rawData"].update(changes)
+                expected.update(materialId=123, channel="user", deviceCode="MD2", delParas=[])
+                self.assertEqual(self.writes()[0][2], expected)
+                self.assertEqual(len(self.writes()), 1)
+                for preset in expected["paraSettings"]:
+                    preset["updatedAt"] += 1
+                expected["paraSettings"].reverse()
+                self.assertEqual(saved, expected)
+
+    def test_update_preset_rejects_bad_values_before_network(self):
+        for changes in ({}, {"power": -1}, {"power": 101}, {"power": True},
+                        {"power": "75"}, {"power": float("nan")}, {"power": float("inf")},
+                        {"speed": 0}, {"speed": -1}, {"speed": True}, {"speed": "15"},
+                        {"speed": float("nan")}, {"speed": float("inf")}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.library.update_preset(123, 201, **changes)
+        for identity in (0, -1, True, "201"):
+            with self.subTest(identity=identity), self.assertRaises(ValueError):
+                self.library.update_preset(123, identity, power=75)
+        self.assertEqual(self.calls, [])
+
+    def test_update_preset_rejects_missing_wrong_device_and_malformed_preset(self):
+        for identity in (999, 202):
+            with self.subTest(identity=identity), self.assertRaisesRegex(ValueError, "Cannot find"):
+                self.library.update_preset(123, identity, power=75)
+        self.record["paraSettings"][0]["rawData"] = "{}"
+        with self.assertRaisesRegex(ValueError, "rawData"):
+            self.library.update_preset(123, 201, power=75)
+        self.assertEqual(self.writes(), [])
+
+    def test_update_preset_noop_does_not_save(self):
+        self.assertEqual(self.library.update_preset(123, 201, power=20), self.record)
+        self.assertEqual(self.writes(), [])
+
+    def test_update_preset_readback_detects_translation_loss(self):
+        def corrupt(path, **kwargs):
+            result = self.server(path, **kwargs)
+            if path == "/v2/studio/u-material":
+                del self.record["nameMulti"]["zh"]
+            return result
+        self.mock.side_effect = corrupt
+        with self.assertRaisesRegex(ValueError, "saved but verification failed: Saved material translations"):
+            self.library.update_preset(123, 201, power=75)
+        self.assertEqual(len(self.writes()), 1)
+
     def test_noop_does_not_save(self):
         self.assertEqual(self.library.update(123, thickness=3), self.record)
         self.assertEqual(self.library.update(123, name="Example"), self.record)
@@ -171,11 +225,13 @@ class MaterialTests(unittest.TestCase):
         self.assertEqual(self.writes(), [])
 
     def test_unknown_and_official_materials_cannot_be_changed(self):
-        for operation in (lambda: self.library.update(999, remark="x"), lambda: self.library.delete(999)):
+        for operation in (lambda: self.library.update(999, remark="x"), lambda: self.library.delete(999),
+                          lambda: self.library.update_preset(999, 201, power=75)):
             with self.assertRaisesRegex(ValueError, "not in your"):
                 operation()
         self.record["createdByXtool"] = True
-        for operation in (lambda: self.library.update(123, remark="x"), lambda: self.library.delete(123)):
+        for operation in (lambda: self.library.update(123, remark="x"), lambda: self.library.delete(123),
+                          lambda: self.library.update_preset(123, 201, power=75)):
             with self.assertRaisesRegex(ValueError, "user-created"):
                 operation()
         self.assertEqual(self.writes(), [])
@@ -197,7 +253,8 @@ class MaterialTests(unittest.TestCase):
                 self.library.list()
 
     def test_concurrent_change_stops_update_and_delete(self):
-        for operation in (lambda: self.library.update(123, thickness=4), lambda: self.library.delete(123)):
+        for operation in (lambda: self.library.update(123, thickness=4), lambda: self.library.delete(123),
+                          lambda: self.library.update_preset(123, 201, power=75)):
             reads = 0
             def racing(path, **kwargs):
                 nonlocal reads
@@ -285,6 +342,24 @@ class ApiAndCliTests(unittest.TestCase):
         with patch("xtool_materials.studio_session") as session, redirect_stderr(io.StringIO()) as out:
             self.assertEqual(main(["update", "123", "--thickness", "nan"]), 1)
             self.assertIn("finite positive", out.getvalue())
+            session.assert_not_called()
+
+    def test_update_preset_cli_dispatches_optional_values(self):
+        with patch("xtool_materials.Materials") as cls:
+            cls.return_value.update_preset.return_value = {"id": 123}
+            for args, expected in ((["--power", "75"], {"power": 75, "speed": None, "device": "MD2"}),
+                                   (["--speed", "15", "--device", "MD1"],
+                                    {"power": None, "speed": 15, "device": "MD1"})):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main(["update-preset", "123", "201", *args]), 0)
+                cls.return_value.update_preset.assert_called_with(123, 201, **expected)
+                self.assertEqual(json.loads(out.getvalue()), {"id": 123})
+
+    def test_update_preset_cli_without_changes_does_not_load_session(self):
+        with patch("xtool_materials.studio_session") as session, redirect_stderr(io.StringIO()) as out:
+            self.assertEqual(main(["update-preset", "123", "201"]), 1)
+            self.assertIn("Specify power or speed", out.getvalue())
             session.assert_not_called()
 
 
