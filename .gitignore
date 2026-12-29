@@ -20,6 +20,7 @@
 !/pyproject.toml
 !/uv.lock
 !/test_xtool_conv.py
+!/test_xtool_combine.py
 !/test_xtool_planning.py
 !/test_xtool_transport.py
 !/test_xtool_geometry.py

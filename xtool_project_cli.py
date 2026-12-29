@@ -112,7 +112,6 @@ def combine_layout(path):
     if not isinstance(canvases, dict) or not canvases:
         raise ValueError("Layout canvases must contain at least one output canvas")
     groups, cache = {}, {}
-    defaults = None
     for title, placements in canvases.items():
         if not title.strip() or not isinstance(placements, list) or not placements:
             raise ValueError("Every output canvas needs a title and at least one source")
@@ -135,10 +134,7 @@ def combine_layout(path):
                     raise ValueError(f"{label}: {key} must be a finite number in millimeters")
             source = (path.parent / placement["file"]).resolve()
             if source not in cache:
-                entries = read_project(source)
-                if defaults is None:
-                    defaults = xtool_presets.load_defaults()
-                cache[source] = xtool_presets.apply_defaults(entries, defaults)
+                cache[source] = read_project(source)
             canvas_id = select(inspect_project(cache[source])["canvases"], placement[canvas_key], "canvas", "title")
             groups[title].append((cache[source], canvas_id, placement["dx"], placement["dy"]))
     entries = combine_canvases(groups, layout["name"])

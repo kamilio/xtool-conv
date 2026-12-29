@@ -122,6 +122,22 @@ Hidden objects, layers, groups and excluded processing objects are skipped.
 The output is monochrome at 300 DPI. Cut and score strokes are illustrative;
 previews do not simulate power, kerf, material removal or scorch.
 
+By default, each visible canvas is cropped to its artwork with a 2 mm margin.
+Use `--canvas` with an exact canvas ID from `inspect` to render one canvas.
+For front/reverse comparisons, use the same `--viewport X Y WIDTH HEIGHT` on
+both renders. Values are millimeters in the saved canvas coordinate frame:
+
+```sh
+uv run xtool-conv design.xs --canvas FRONT_ID --viewport 0 0 457.2 304.8 -o work/front
+uv run xtool-conv design.xs --canvas REVERSE_ID --viewport 0 0 457.2 304.8 -o work/reverse
+```
+
+The fixed viewport clips artwork without recentering, adding margins or adding
+sheet outlines. It keeps the same origin and 300 DPI scale, including when the
+viewport contains no marks. Width and height must be positive. Hidden canvases
+remain excluded. Output names retain their original project panel numbers.
+The Python API is `convert(source, output_dir, canvas_id=..., viewport=(x, y, width, height))`.
+
 ## Material library
 
 `xtool-materials` uses Studio's signed-in account and prints JSON. `list`, `show`
@@ -174,7 +190,7 @@ service, and mutations tested with synthetic records and mocked responses.
 
 ## Saved presets and canvas assembly
 
-`presets`, `defaults`, `jig` and `combine` read the signed-in account's saved
+`presets`, `defaults` and `jig` read the signed-in account's saved
 presets. They require an S1 40W project using flat-plane processing and these
 exact preset names:
 
@@ -221,8 +237,11 @@ Combine canvases using a JSON layout such as:
 uv run xtool-project combine --layout work/layout.json -o work/combined.xs
 ```
 
-Source paths are relative to the layout file. Offsets are millimeters. Device
-and canvas-wide settings must be compatible. Local writing commands validate
+Source paths are relative to the layout file. Offsets are millimeters. Combine
+preserves saved per-object profiles, patches, material and thickness without
+loading or applying cloud presets. Device and canvas-wide settings must be
+compatible. Use the separate `defaults` command when preset replacement is
+wanted. Local writing commands validate
 before publishing their output and refuse existing destination files.
 
 ## Cloud operations

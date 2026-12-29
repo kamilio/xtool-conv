@@ -2,14 +2,17 @@ from contextlib import contextmanager
 from copy import deepcopy
 from io import BytesIO
 import json
+import math
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from PIL import Image, ImageDraw
 
-from xtool_conv import bitmap_path, convert, processing_operations, render_panel, vector_path
+from xtool_conv import DPI, bitmap_path, convert, main, processing_operations, render_panel, vector_path
 
 
 def square(identifier="square", transform=None, **extra):
@@ -221,6 +224,45 @@ class RenderingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported vector type"):
             self.render([square(type="UNKNOWN")], {"square": "VECTOR_CUTTING"})
 
+    def test_fixed_viewport_preserves_shared_origin_scale_and_transforms(self):
+        mode, profiles = settings({"square": "FILL_VECTOR_ENGRAVING", "extra": "FILL_VECTOR_ENGRAVING"})
+        # Same rectangle, once rotated and once mirrored, with different overall bounds.
+        front = [square(transform=[0, 1, -1, 0, 5, 2])]
+        reverse = [square(transform=[-1, 0, 0, 1, 5, 2]), square("extra", transform=[1, 0, 0, 1, 20, 15])]
+        original = deepcopy((front, reverse))
+        viewport = (-10, -5, 50, 35)
+        first, _ = render_panel(front, {}, mode, profiles, None, viewport=viewport)
+        second, _ = render_panel(reverse, {}, mode, profiles, None, viewport=viewport)
+        scale = DPI / 25.4
+        self.assertEqual(first.size, (math.ceil(50 * scale), math.ceil(35 * scale)))
+        self.assertEqual(first.size, second.size)
+        # The shared rectangle must cover exactly the same pixels, despite the extra shape.
+        region = (0, 0, math.floor(25 * scale), first.height)
+        self.assertEqual(first.crop(region).tobytes(), second.crop(region).tobytes())
+        self.assertEqual(first.getpixel((round(10 * scale), round(12 * scale))), 0)
+        self.assertEqual(first.getpixel((round(35 * scale), round(25 * scale))), 255)
+        self.assertEqual(second.getpixel((round(35 * scale), round(25 * scale))), 0)
+        self.assertEqual((front, reverse), original)
+
+    def test_fixed_viewport_clips_without_margin_and_can_show_blank_canvas(self):
+        mode, profiles = settings({"square": "FILL_VECTOR_ENGRAVING"})
+        image, _ = render_panel([square()], {}, mode, profiles, None, viewport=(5, 5, 25.4, 25.4))
+        self.assertEqual(image.size, (300, 300))
+        self.assertEqual(image.getpixel((0, 0)), 0)
+        self.assertEqual(image.getpixel((58, 58)), 0)
+        self.assertEqual(image.getpixel((60, 60)), 255)
+        for displays in ([], [square(transform=[1, 0, 0, 1, 100, 100])], [square(visible=False)]):
+            image, _ = render_panel(displays, {}, mode, profiles, None, viewport=(0, 0, 25.4, 25.4))
+            self.assertEqual(image.size, (300, 300))
+            self.assertEqual(image.getextrema(), (255, 255))
+
+    def test_invalid_viewports_fail_before_rendering(self):
+        mode, profiles = settings({})
+        for viewport in ((0, 0, 0, 1), (0, 0, 1, -1), (float("nan"), 0, 1, 1),
+                         (0, 0, float("inf"), 1), (0, 0, 1), (0, 0, 1e308, 1)):
+            with self.subTest(viewport=viewport), self.assertRaisesRegex(ValueError, "Viewport|too large"):
+                render_panel([], {}, mode, profiles, None, viewport=viewport)
+
     def test_archive_multiple_panels_and_chunks(self):
         mode, profiles = settings({"square": "FILL_VECTOR_ENGRAVING"})
         project = {"schemaMeta": {"format": "directory"}, "activeDeviceId": "test", "modules": {"canvases": ["one", "two"]}}
@@ -242,6 +284,41 @@ class RenderingTests(unittest.TestCase):
                 with Image.open(result) as image:
                     self.assertEqual(image.mode, "L")
                     self.assertAlmostEqual(image.info["dpi"][0], 300, places=1)
+            before = source.read_bytes()
+            selected = convert(source, directory / "selected", canvas_id="two", viewport=(-5, -5, 25.4, 25.4))
+            self.assertEqual([p.name for p in selected], ["sample-panel-2.png"])
+            self.assertEqual(list((directory / "selected").iterdir()), selected)
+            with Image.open(selected[0]) as image:
+                self.assertEqual(image.size, (300, 300))
+                self.assertEqual(image.getpixel((118, 118)), 0)
+            with self.assertRaisesRegex(ValueError, "Unknown canvas ID.*Available: one, two"):
+                convert(source, directory / "missing", canvas_id="missing")
+            self.assertFalse((directory / "missing").exists())
+            with patch.object(sys, "argv", ["xtool-conv", str(source), "-o", str(directory / "cli"),
+                                            "--canvas", "two", "--viewport", "-5", "-5", "25.4", "25.4"]):
+                self.assertEqual(main(), 0)
+            with Image.open(directory / "cli" / "sample-panel-2.png") as actual, Image.open(selected[0]) as expected:
+                self.assertEqual(actual.tobytes(), expected.tobytes())
+            self.assertEqual(source.read_bytes(), before)
+
+    def test_canvas_selection_skips_unselected_geometry_and_rejects_hidden_canvas(self):
+        mode, profiles = settings({"square": "FILL_VECTOR_ENGRAVING"})
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
+            directory = Path(directory)
+            source = directory / "sample.xs"
+            with ZipFile(source, "w") as archive:
+                archive.writestr("project.json", json.dumps({"schemaMeta": {"format": "directory"},
+                    "activeDeviceId": "test", "modules": {"canvases": ["unsupported", "chosen", "hidden"]}}))
+                archive.writestr("profiles.json", json.dumps({"profiles": profiles}))
+                archive.writestr("devices/device-test.json", json.dumps({"processing": {
+                    "chosen": {"activeMode": "LASER_PLANE", "modes": {"LASER_PLANE": mode}}}}))
+                archive.writestr("canvases/hidden.json", json.dumps({"hidden": True}))
+                archive.writestr("canvases/chosen.json", json.dumps({"chunkLayout": {"chunkIndexes": [0]}}))
+                archive.writestr("canvases/chosen/displays-0.json", json.dumps({"displays": [square()]}))
+            results = convert(source, directory / "output", canvas_id="chosen")
+            self.assertEqual([p.name for p in results], ["sample-panel-2.png"])
+            with self.assertRaisesRegex(ValueError, "Selected canvas 'hidden' is hidden"):
+                convert(source, directory / "hidden", canvas_id="hidden", viewport=(0, 0, 10, 10))
 
 
 if __name__ == "__main__":

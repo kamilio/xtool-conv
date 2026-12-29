@@ -165,7 +165,12 @@ def visible(display, canvas, ignored):
     return all(canvas.get("groupData", {}).get(tag, {}).get("visible", True) for tag in groups)
 
 
-def render_panel(displays, canvas, mode, profiles, archive):
+def render_panel(displays, canvas, mode, profiles, archive, *, viewport=None):
+    """Render saved geometry, optionally clipped to (x, y, width, height) in mm."""
+    if viewport is not None:
+        if (len(viewport) != 4 or not all(math.isfinite(value) for value in viewport)
+                or viewport[2] <= 0 or viewport[3] <= 0):
+            raise ValueError("Viewport must be finite X Y WIDTH HEIGHT in mm with positive width and height")
     operations = processing_operations(mode, profiles)
     ignored = set(mode.get("ignoredDisplayIds", []))
     marks = []
@@ -198,19 +203,27 @@ def render_panel(displays, canvas, mode, profiles, archive):
                 counts[operation] += 1
             except (KeyError, ValueError, ZeroDivisionError) as error:
                 raise ValueError(f"Object {display_id}: {error}") from error
-    if not marks:
+    if not marks and viewport is None:
         return None, counts
-    bounds.outset(MARGIN_MM, MARGIN_MM)
+    if viewport is None:
+        bounds.outset(MARGIN_MM, MARGIN_MM)
+        x, y, width_mm, height_mm = bounds.left(), bounds.top(), bounds.width(), bounds.height()
+    else:
+        x, y, width_mm, height_mm = viewport
     scale = DPI / 25.4
-    width = math.ceil(bounds.width() * scale)
-    height = math.ceil(bounds.height() * scale)
+    if max(width_mm, height_mm) > 100_000_000 / scale:
+        raise ValueError("Panel is too large to render")
+    width = math.ceil(width_mm * scale)
+    height = math.ceil(height_mm * scale)
     if width * height > 100_000_000:
         raise ValueError(f"Panel is too large to render: {width} x {height} pixels")
     surface = skia.Surface(width, height)
     drawing = surface.getCanvas()
     drawing.clear(skia.ColorWHITE)
     drawing.scale(scale, scale)
-    drawing.translate(-bounds.left(), -bounds.top())
+    drawing.translate(-x, -y)
+    if viewport is not None:
+        drawing.clipRect(skia.Rect.MakeXYWH(x, y, width_mm, height_mm))
     for path, fill in marks:
         paint = skia.Paint(Color=skia.ColorBLACK, AntiAlias=True)
         paint.setStyle(skia.Paint.kFill_Style if fill else skia.Paint.kStroke_Style)
@@ -223,27 +236,34 @@ def render_panel(displays, canvas, mode, profiles, archive):
     return image, counts
 
 
-def convert(source, output_dir):
+def convert(source, output_dir, *, canvas_id=None, viewport=None):
     source, output_dir = Path(source), Path(output_dir)
     outputs = []
     with ZipFile(source) as archive:
         project = json.loads(archive.read("project.json"))
         if project.get("schemaMeta", {}).get("format") != "directory":
             raise ValueError("Expected an xTool Studio v2 directory-format .xs archive")
+        canvas_ids = project["modules"]["canvases"]
+        if canvas_id is not None and canvas_id not in canvas_ids:
+            raise ValueError(f"Unknown canvas ID {canvas_id!r}. Available: {', '.join(canvas_ids)}")
         profiles = json.loads(archive.read("profiles.json"))["profiles"]
         device_id = project["activeDeviceId"]
         device = json.loads(archive.read(f"devices/device-{device_id}.json"))
-        for number, canvas_id in enumerate(project["modules"]["canvases"], 1):
-            canvas = json.loads(archive.read(f"canvases/{canvas_id}.json"))
-            if canvas.get("hidden"):
+        for number, current_id in enumerate(canvas_ids, 1):
+            if canvas_id is not None and current_id != canvas_id:
                 continue
-            processing = device["processing"][canvas_id]
+            canvas = json.loads(archive.read(f"canvases/{current_id}.json"))
+            if canvas.get("hidden"):
+                if canvas_id is not None:
+                    raise ValueError(f"Selected canvas {canvas_id!r} is hidden")
+                continue
+            processing = device["processing"][current_id]
             mode = processing["modes"][processing["activeMode"]]
             displays = []
             for index in canvas["chunkLayout"]["chunkIndexes"]:
-                chunk = json.loads(archive.read(f"canvases/{canvas_id}/displays-{index}.json"))
+                chunk = json.loads(archive.read(f"canvases/{current_id}/displays-{index}.json"))
                 displays.extend(chunk["displays"])
-            result, counts = render_panel(displays, canvas, mode, profiles, archive)
+            result, counts = render_panel(displays, canvas, mode, profiles, archive, viewport=viewport)
             if result is None:
                 continue
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -261,9 +281,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="xTool Studio v2 .xs project")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("output"))
+    parser.add_argument("--canvas", help="Render only this exact canvas ID from inspect")
+    parser.add_argument("--viewport", type=float, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"),
+                        help="Fixed viewport in saved canvas mm, with no margin or recentering (300 DPI)")
     args = parser.parse_args()
     try:
-        convert(args.source, args.output_dir)
+        convert(args.source, args.output_dir, canvas_id=args.canvas, viewport=args.viewport)
     except (OSError, BadZipFile, KeyError, ValueError) as error:
         print(f"xtool-conv: {error}", file=sys.stderr)
         return 1
