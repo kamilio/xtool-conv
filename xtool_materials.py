@@ -41,6 +41,19 @@ def _names(material):
     return list(name.values()) if isinstance(name, dict) else [name]
 
 
+def _differences(expected, actual, path):
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        for key in expected.keys() | actual.keys():
+            if key not in actual:
+                yield {"path": [*path, key], "expected": expected[key], "actualMissing": True}
+            elif key not in expected:
+                yield {"path": [*path, key], "expectedMissing": True, "actual": actual[key]}
+            else:
+                yield from _differences(expected[key], actual[key], [*path, key])
+    elif expected != actual:
+        yield {"path": path, "expected": expected, "actual": actual}
+
+
 class Materials:
     def __init__(self, token=None):
         self.token = token
@@ -139,18 +152,24 @@ class Materials:
             existing = [record for record in payload["paraSettings"] if record.get("id")]
             existing_ids = {record["id"] for record in existing}
             retained = [record for record in saved["paraSettings"] if record["id"] in existing_ids]
-            if settings(retained) != settings(existing):
-                raise ValueError("Saved material presets did not match")
+            differences = list(_differences(settings(existing), settings(retained), ["paraSettings"]))
+            if differences:
+                raise ValueError("Saved material presets did not match: " + json.dumps(differences, ensure_ascii=False))
             added = [record for record in saved["paraSettings"] if record["id"] not in existing_ids]
             for record in payload["paraSettings"]:
                 if record.get("id"):
                     continue
                 matches = [item for item in added if all(item.get(k) == v for k, v in record.items())]
                 if len(matches) != 1:
-                    raise ValueError("Saved material presets did not match")
+                    raise ValueError("Saved material presets did not match: " + json.dumps({
+                        "expectedNewPreset": record, "savedNewPresets": added,
+                        "matchingIds": [item["id"] for item in matches],
+                    }, ensure_ascii=False))
                 added.remove(matches[0])
             if added:
-                raise ValueError("Saved material presets did not match")
+                raise ValueError("Saved material presets did not match: " + json.dumps({
+                    "unexpectedPresets": added,
+                }, ensure_ascii=False))
         except ValueError as error:
             raise ValueError(f"Material {result['id']} was saved but verification failed: {error}. "
                              "Inspect it with show before retrying") from None
@@ -225,8 +244,13 @@ class Materials:
             raise ValueError("Preset is missing native rawData")
         if power is not None:
             preset["rawData"]["power"] = power
+            # Material detail mirrors rawData here, unlike the process-plan endpoint.
+            if "power" in preset:
+                preset["power"] = power
         if speed is not None:
             preset["rawData"]["speed"] = speed
+            if "speed" in preset:
+                preset["speed"] = speed
         if payload == current:
             return current
         payload.update(materialId=material_id, channel="user", deviceCode=device, delParas=[])

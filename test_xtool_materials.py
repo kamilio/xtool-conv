@@ -21,6 +21,7 @@ def material():
             "id": identity, "name": "Example settings", "deviceCode": device,
             "laserPowerCode": power, "processingModeCode": mode, "processingTypeCode": "VECTOR_CUTTING",
             "rawData": {"power": 20, "speed": 10, "repeat": 2, "enableKerf": True, "kerfDistance": 0.1},
+            "power": 20, "speed": 10, "repeat": 2,
             "isDefault": True, "source": "editor", "createdAt": 1, "updatedAt": 2,
             "matrixInfo": None, "xcsFile": {"name": "", "url": ""},
         } for identity, device, power, mode in ((201, "MD2", "40", "LASER_PLANE"),
@@ -52,6 +53,10 @@ class MaterialTests(unittest.TestCase):
             for preset in self.record["paraSettings"]:
                 if "id" not in preset:
                     preset.update(id=300, createdAt=1, updatedAt=1, power=preset["rawData"]["power"])
+                # Detail responses mirror these rawData values at the top level.
+                for key in ("power", "speed"):
+                    if key in preset:
+                        preset[key] = preset["rawData"][key]
                 preset["updatedAt"] += 1
             self.record["paraSettings"].reverse()
             self.record["nameMulti"].setdefault("zh", self.record["name"])
@@ -151,6 +156,7 @@ class MaterialTests(unittest.TestCase):
                 saved = self.library.update_preset(123, 201, **changes)
                 expected = deepcopy(original)
                 expected["paraSettings"][0]["rawData"].update(changes)
+                expected["paraSettings"][0].update(changes)
                 expected.update(materialId=123, channel="user", deviceCode="MD2", delParas=[])
                 self.assertEqual(self.writes()[0][2], expected)
                 self.assertEqual(len(self.writes()), 1)
@@ -183,6 +189,62 @@ class MaterialTests(unittest.TestCase):
     def test_update_preset_noop_does_not_save(self):
         self.assertEqual(self.library.update_preset(123, 201, power=20), self.record)
         self.assertEqual(self.writes(), [])
+
+    def test_update_preset_does_not_invent_missing_mirrors(self):
+        for key in ("power", "speed"):
+            del self.record["paraSettings"][0][key]
+        self.library.update_preset(123, 201, power=75, speed=15)
+        preset = self.writes()[0][2]["paraSettings"][0]
+        self.assertNotIn("power", preset)
+        self.assertNotIn("speed", preset)
+
+    def test_preset_mismatch_reports_changed_missing_and_unknown_fields(self):
+        def corrupt(path, **kwargs):
+            result = self.server(path, **kwargs)
+            if path == "/v2/studio/u-material":
+                preset = next(p for p in self.record["paraSettings"] if p["id"] == 201)
+                preset["power"] = 20
+                preset["rawData"]["speed"] = 99
+                del preset["matrixInfo"]
+                preset["unknownServerField"] = {"value": None}
+            return result
+        self.mock.side_effect = corrupt
+        with self.assertRaisesRegex(ValueError, "saved but verification failed") as error:
+            self.library.update_preset(123, 201, power=75)
+        details = str(error.exception).split("Saved material presets did not match: ", 1)[1]
+        differences, _ = json.JSONDecoder().raw_decode(details)
+        self.assertCountEqual(differences, [
+            {"path": ["paraSettings", 201, "power"], "expected": 75, "actual": 20},
+            {"path": ["paraSettings", 201, "rawData", "speed"], "expected": 10, "actual": 99},
+            {"path": ["paraSettings", 201, "matrixInfo"], "expected": None, "actualMissing": True},
+            {"path": ["paraSettings", 201, "unknownServerField"], "expectedMissing": True,
+             "actual": {"value": None}},
+        ])
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_preset_mismatch_reports_removed_and_unexpected_ids(self):
+        for removed in (True, False):
+            self.record = material()
+            self.calls.clear()
+            def corrupt(path, **kwargs):
+                result = self.server(path, **kwargs)
+                if path == "/v2/studio/u-material":
+                    if removed:
+                        self.record["paraSettings"].pop()
+                    else:
+                        self.record["paraSettings"].append({"id": 999, "rawData": {"power": 1}})
+                return result
+            self.mock.side_effect = corrupt
+            with self.subTest(removed=removed), self.assertRaises(ValueError) as error:
+                self.library.update_preset(123, 201, power=75)
+            details = str(error.exception).split("Saved material presets did not match: ", 1)[1]
+            differences, _ = json.JSONDecoder().raw_decode(details)
+            if removed:
+                self.assertEqual(differences[0]["path"], ["paraSettings", 201])
+                self.assertTrue(differences[0]["actualMissing"])
+            else:
+                self.assertEqual(differences, {"unexpectedPresets": [{"id": 999, "rawData": {"power": 1}}]})
+            self.assertEqual(len(self.writes()), 1)
 
     def test_update_preset_readback_detects_translation_loss(self):
         def corrupt(path, **kwargs):
