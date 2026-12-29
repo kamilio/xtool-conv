@@ -22,6 +22,7 @@ dependencies = [
 xtool-conv = "xtool_conv:main"
 xtool-cloud = "xtool_cloud:main"
 xtool-project = "xtool_project_cli:main"
+xtool-materials = "xtool_materials:main"
 
 [build-system]
 requires = ["setuptools>=77"]

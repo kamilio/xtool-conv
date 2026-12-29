@@ -1,7 +1,11 @@
 """Manage the signed-in Studio account's cloud material library."""
 
-
+import argparse
+from copy import deepcopy
 import json
+import math
+import sys
+
 from xtool_cloud import request, studio_session
 
 
@@ -12,6 +16,23 @@ def _id(value, *, allow_zero=False):
     if type(value) is not int or value < (0 if allow_zero else 1):
         raise ValueError("Use a numeric material ID from list (0 is only valid for unattached presets)")
     return value
+
+
+def _changes(name=None, thickness=None, remark=None):
+    result = {}
+    if name is not None:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Material name must not be empty")
+        result["name"] = name
+    if thickness is not None:
+        if type(thickness) not in (int, float) or not math.isfinite(thickness) or thickness <= 0:
+            raise ValueError("Thickness must be a finite positive number in millimeters")
+        result["thickness"] = thickness
+    if remark is not None:
+        if not isinstance(remark, str):
+            raise ValueError("Remark must be text")
+        result["remark"] = remark
+    return result
 
 
 def _names(material):
@@ -71,3 +92,142 @@ class Materials:
         if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
             raise ValueError("xTool returned an invalid preset list")
         return result
+
+    def _owned(self, material_id):
+        _id(material_id)
+        if not any(item["id"] == material_id for item in self.list()):
+            raise ValueError("Material is not in your cloud library. Use list to confirm its ID")
+        material = self.show(material_id)
+        if material.get("createdByXtool") is not False:
+            raise ValueError("Only user-created materials can be changed with this command")
+        return material
+
+    def _unique_name(self, name, exclude=None):
+        if any(item["id"] != exclude and any(isinstance(n, str) and n.casefold() == name.casefold()
+               for n in _names(item)) for item in self.list()):
+            raise ValueError("A material with this name already exists. Use its ID to update it")
+
+    def _save(self, payload):
+        # Match Studio's v2 save payload. No automatic retry after an uncertain write.
+        try:
+            result = self.api("/v2/studio/u-material", method="POST", data=payload)
+            if not isinstance(result, dict) or type(result.get("id")) is not int or result["id"] <= 0:
+                raise ValueError("Material save response is missing its ID")
+            if payload["materialId"] != -1 and result["id"] != payload["materialId"]:
+                raise ValueError("Material save response has the wrong ID")
+        except ValueError as error:
+            raise ValueError(f"{error}. The save may have completed. Inspect list/show before retrying") from None
+        try:
+            saved = self.show(result["id"])
+            for key in ("name", "thickness", "remark", "image", "precautionCodes",
+                        "categoryCode", "secondCategoryCode", "color", "brandSupplier", "saleUrl",
+                        "annotations", "shareUsageStats"):
+                if key in payload and saved.get(key) != payload[key]:
+                    raise ValueError(f"Saved material {key} did not match")
+            if (not isinstance(saved.get("nameMulti"), dict) or any(
+                    saved["nameMulti"].get(key) != value for key, value in payload.get("nameMulti", {}).items())):
+                raise ValueError("Saved material translations did not match")
+            # The service may update timestamps when saving unchanged parameter records.
+            def settings(records):
+                return {record["id"]: {k: v for k, v in record.items() if k not in ("createdAt", "updatedAt")}
+                        for record in records}
+            if settings(saved["paraSettings"]) != settings(payload["paraSettings"]):
+                raise ValueError("Saved material presets did not match")
+        except ValueError as error:
+            raise ValueError(f"Material {result['id']} was saved but verification failed: {error}. "
+                             "Inspect it with show before retrying") from None
+        return saved
+
+    def create(self, name, *, thickness=None, remark="", device="MD2"):
+        if name is None:
+            raise ValueError("Material name must not be empty")
+        changes = _changes(name, thickness, remark)
+        self._unique_name(name)
+        return self._save({
+            "materialId": -1, "channel": "user", "createdByXtool": False,
+            "nameMulti": {"en": name}, "image": "", "precautionCodes": [],
+            "category": "", "categoryCode": "", "secondCategoryCode": "", "color": "",
+            "brandSupplier": "", "saleUrl": "", "shareUsageStats": False,
+            "deviceCode": device, "paraSettings": [], "delParas": [], **changes,
+        })
+
+    def update(self, material_id, *, name=None, thickness=None, remark=None, device="MD2"):
+        changes = _changes(name, thickness, remark)
+        if not changes:
+            raise ValueError("Specify a name, thickness or remark to update")
+        current = self._owned(material_id)
+        if name is not None:
+            self._unique_name(name, exclude=material_id)
+        payload = deepcopy(current)
+        payload.update(changes)
+        if name is not None:
+            payload["nameMulti"] = {**(current.get("nameMulti") or {}), "en": name}
+        if payload == current:
+            return current
+        payload.update(materialId=material_id, channel="user", deviceCode=device, delParas=[])
+        if self.show(material_id) != current:
+            raise ValueError("Material changed while preparing the update. Read it again before saving")
+        return self._save(payload)
+
+    def delete(self, material_id):
+        current = self._owned(material_id)
+        if self.show(material_id) != current:
+            raise ValueError("Material changed while preparing deletion. Read it again before deleting")
+        try:
+            # The management UI deletes list IDs, not detail.recordId.
+            self.api("/v1/studio/u-material/batch-delete", method="POST", data={"ids": [material_id]})
+        except ValueError as error:
+            raise ValueError(f"{error}. Deletion may have completed. Inspect list before retrying") from None
+        try:
+            if any(item["id"] == material_id for item in self.list()):
+                raise ValueError("Material is still listed")
+        except ValueError as error:
+            raise ValueError(f"Deletion of material {material_id} was submitted but could not be verified: {error}") from None
+        return {"id": material_id, "deleted": True}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Manage Studio cloud materials. JSON output. No laser control.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    listing = sub.add_parser("list", help="List your cloud materials, optionally filtering names")
+    listing.add_argument("query", nargs="?", default="")
+    show = sub.add_parser("show", help="Read material metadata and all device presets")
+    show.add_argument("id", type=int)
+    presets = sub.add_parser("presets", help="Read processing presets (material 0 = unattached saved presets)")
+    presets.add_argument("id", type=int, nargs="?", default=0)
+    presets.add_argument("--device", default="MD2", help="Native device code (default: MD2, xTool S1)")
+    create = sub.add_parser("create", help="Create a cloud material without processing presets")
+    create.add_argument("name")
+    update = sub.add_parser("update", help="Save metadata changes, retaining existing presets")
+    update.add_argument("id", type=int)
+    update.add_argument("--name", help="Set the English display name, retaining other translations")
+    for command in (create, update):
+        command.add_argument("--thickness", type=float, help="Material thickness in millimeters")
+        command.add_argument("--remark", help="Material notes (empty text clears them)")
+        command.add_argument("--device", default="MD2", help="Native device context (default: MD2, xTool S1)")
+    delete = sub.add_parser("delete", help="Delete a cloud material and its associated presets")
+    delete.add_argument("id", type=int, help="Exact numeric ID from list")
+    args = parser.parse_args(argv)
+    library = Materials()
+    try:
+        if args.command == "list":
+            result = library.list(args.query)
+        elif args.command == "show":
+            result = library.show(args.id)
+        elif args.command == "presets":
+            result = library.presets(args.id, device=args.device)
+        elif args.command == "create":
+            result = library.create(args.name, thickness=args.thickness, remark=args.remark or "", device=args.device)
+        elif args.command == "update":
+            result = library.update(args.id, name=args.name, thickness=args.thickness, remark=args.remark, device=args.device)
+        else:
+            result = library.delete(args.id)
+        print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
+    except (ValueError, OSError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -8,6 +8,7 @@ assembly, validation and cloud file operations. No command controls the laser.
 | `xtool-conv` | Render monochrome PNG previews |
 | `xtool-project` | Inspect, validate, repair, combine canvases and build flip jigs |
 | `xtool-cloud` | Find, download, edit, upload and verify cloud projects |
+| `xtool-materials` | Manage cloud material entries and inspect their presets |
 
 ```text
 download + revision sidecar → local edit → geometry + native checks
@@ -57,6 +58,47 @@ Previews use saved vector paths, glyph outlines and traced bitmap contours.
 Hidden objects, layers, groups and excluded processing objects are skipped.
 The output is monochrome at 300 DPI. Cut and score strokes are illustrative;
 previews do not simulate power, kerf, material removal or scorch.
+
+## Material library
+
+`xtool-materials` uses Studio's signed-in account and prints JSON. `list`, `show`
+and `presets` read cloud data. Use the numeric material ID returned by `list`,
+not the separate `recordId` in a detail response.
+
+```sh
+uv run xtool-materials list
+uv run xtool-materials list "Wood"
+uv run xtool-materials show MATERIAL_ID
+uv run xtool-materials presets MATERIAL_ID --device MD2
+uv run xtool-materials presets 0 --device MD2
+```
+
+Material `0` lists unattached saved presets, including named defaults. `MD2` is
+the native S1 device code and the default for these commands.
+
+The following commands **write to the cloud material library**:
+
+```sh
+uv run xtool-materials create "Example plywood" --thickness 3 --remark "Supplier notes"
+uv run xtool-materials update MATERIAL_ID --thickness 3.2
+uv run xtool-materials update MATERIAL_ID --name "Renamed plywood"
+uv run xtool-materials delete MATERIAL_ID
+```
+
+Create adds a material without processing presets. Add its processing presets
+in Studio. Update changes only the supplied name, thickness or remark and retains
+existing presets across devices. Names update the English translation while
+retaining other translations. Delete removes the selected material and its
+associated presets. Updates and deletion require a user-created material in your
+library. These commands do not apply a material to artwork or change saved Wood
+default values.
+
+Writes are not automatically retried. The CLI verifies the result by reading it
+back and reports uncertain outcomes with the known material ID when available.
+Inspect `list` and `show` after a failure before retrying. Pre-write checks detect
+observed changes but cannot prevent a concurrent Studio edit between the check
+and save. API routes were traced in Studio 1.9.11, reads verified against the live
+service, and mutations tested with synthetic records and mocked responses.
 
 ## Saved presets and canvas assembly
 

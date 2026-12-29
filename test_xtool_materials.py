@@ -1,11 +1,13 @@
 """Synthetic material records and mocked HTTP only, with no account fixtures."""
 
-
+from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
+import io
 import json
 import unittest
 from unittest.mock import patch
-from xtool_materials import API, Materials
+
+from xtool_materials import API, Materials, main
 
 
 def material():
@@ -41,6 +43,17 @@ class MaterialTests(unittest.TestCase):
                                                    "rawMaterialId": self.record["rawMaterialId"]}]
         if path == "/v1/studio/u-material/123":
             return deepcopy(self.record)
+        if path == "/v2/studio/u-material":
+            self.record = deepcopy(data)
+            self.record.update(id=123, rawMaterialId=123, recordId=987)
+            for preset in self.record["paraSettings"]:
+                preset["updatedAt"] += 1
+            self.record["paraSettings"].reverse()
+            self.record["nameMulti"].setdefault("zh", self.record["name"])
+            return {"id": 123, "paras": [p["id"] for p in self.record["paraSettings"]]}
+        if path == "/v1/studio/u-material/batch-delete":
+            self.record = None
+            return None
         if path == "/v2/studio/get/material/process-plan":
             return [{"id": 201, "rawData": {"power": 20, "speed": 10, "repeat": 2}}]
         raise AssertionError(path)
@@ -64,6 +77,69 @@ class MaterialTests(unittest.TestCase):
             "channel": "xtool", "materialId": 0, "device": "MD2"}))
         self.assertEqual(self.writes(), [])
 
+    def test_create_uses_native_sentinel_and_no_invented_processing_values(self):
+        result = self.library.create("New example", thickness=6.35, remark="Synthetic notes")
+        self.assertEqual(result["id"], 123)
+        body = self.writes()[0][2]
+        self.assertEqual(body["materialId"], -1)
+        self.assertEqual(body["channel"], "user")
+        self.assertEqual(body["paraSettings"], [])
+        self.assertEqual(body["delParas"], [])
+        self.assertFalse(body["shareUsageStats"])
+        self.assertEqual(body["thickness"], 6.35)
+
+    def test_update_preserves_presets_translations_and_metadata_for_all_devices(self):
+        original = deepcopy(self.record)
+        saved = self.library.update(123, name="Renamed", thickness=4.5, remark="")
+        body = self.writes()[0][2]
+        self.assertEqual(body["paraSettings"], original["paraSettings"])
+        self.assertEqual(body["annotations"], original["annotations"])
+        self.assertEqual(body["precautionCodes"], original["precautionCodes"])
+        self.assertEqual(body["nameMulti"], {"en": "Renamed", "zh": "示例"})
+        self.assertEqual(body["materialId"], 123)
+        self.assertEqual(body["delParas"], [])
+        self.assertEqual(saved["thickness"], 4.5)
+        self.assertEqual(saved["remark"], "")
+        self.assertEqual([call[0] for call in self.calls].count("/v1/studio/u-material/123"), 3)
+
+    def test_noop_does_not_save(self):
+        self.assertEqual(self.library.update(123, thickness=3), self.record)
+        self.assertEqual(self.writes(), [])
+
+    def test_delete_uses_list_id_not_internal_record_id_and_verifies_removal(self):
+        self.assertEqual(self.library.delete(123), {"id": 123, "deleted": True})
+        self.assertEqual(self.writes()[0][2], {"ids": [123]})
+        self.assertEqual(self.calls[-1][0], "/v2/studio/u-material/export/list")
+
+    def test_invalid_values_fail_before_auth_or_network(self):
+        for value in (0, -1, True, float("inf"), float("nan"), "3"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.library.update(123, thickness=value)
+        for value in ("", " ", None, 5):
+            with self.subTest(name=value), self.assertRaises(ValueError):
+                self.library.create(value)
+        for value in (0, -1, True, "123"):
+            with self.subTest(id=value), self.assertRaises(ValueError):
+                self.library.delete(value)
+        with self.assertRaisesRegex(ValueError, "Specify"):
+            self.library.update(123)
+        self.assertEqual(self.calls, [])
+
+    def test_duplicate_name_refused(self):
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            self.library.create("eXample")
+        self.assertEqual(self.writes(), [])
+
+    def test_unknown_and_official_materials_cannot_be_changed(self):
+        for operation in (lambda: self.library.update(999, remark="x"), lambda: self.library.delete(999)):
+            with self.assertRaisesRegex(ValueError, "not in your"):
+                operation()
+        self.record["createdByXtool"] = True
+        for operation in (lambda: self.library.update(123, remark="x"), lambda: self.library.delete(123)):
+            with self.assertRaisesRegex(ValueError, "user-created"):
+                operation()
+        self.assertEqual(self.writes(), [])
+
     def test_malformed_and_mismatched_detail_refused(self):
         for invalid in (None, [], {}, {**material(), "id": 999}, {**material(), "paraSettings": [None]},
                         {**material(), "paraSettings": [{"id": True}]},
@@ -80,6 +156,60 @@ class MaterialTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "list"):
                 self.library.list()
 
+    def test_concurrent_change_stops_update_and_delete(self):
+        for operation in (lambda: self.library.update(123, thickness=4), lambda: self.library.delete(123)):
+            reads = 0
+            def racing(path, **kwargs):
+                nonlocal reads
+                if path == "/v1/studio/u-material/123":
+                    reads += 1
+                    if reads == 2:
+                        self.record["remark"] = "Concurrent change"
+                return self.server(path, **kwargs)
+            self.record = material()
+            self.mock.side_effect = racing
+            with self.assertRaisesRegex(ValueError, "changed while"):
+                operation()
+        self.assertEqual(self.writes(), [])
+
+    def test_lost_save_response_is_not_retried(self):
+        def lost(path, **kwargs):
+            result = self.server(path, **kwargs)
+            if path == "/v2/studio/u-material":
+                raise ValueError("Connection interrupted")
+            return result
+        self.mock.side_effect = lost
+        with self.assertRaisesRegex(ValueError, "may have completed"):
+            self.library.update(123, remark="Saved despite lost reply")
+        self.assertEqual(len(self.writes()), 1)
+        self.assertEqual(self.record["remark"], "Saved despite lost reply")
+
+    def test_readback_detects_lost_preset_or_changed_value(self):
+        for key in ("rawData", "id", "name", "deviceCode"):
+            self.record = material()
+            def corrupt(path, **kwargs):
+                result = self.server(path, **kwargs)
+                if path == "/v2/studio/u-material":
+                    if key == "rawData":
+                        self.record["paraSettings"][0][key]["speed"] = 999
+                    elif key == "id":
+                        self.record["paraSettings"].pop()
+                    else:
+                        self.record["paraSettings"][0][key] = "changed"
+                return result
+            self.mock.side_effect = corrupt
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "saved but verification failed"):
+                self.library.update(123, remark="New notes")
+
+    def test_unverified_deletion_is_reported(self):
+        def not_deleted(path, **kwargs):
+            if path == "/v1/studio/u-material/batch-delete":
+                return None
+            return self.server(path, **kwargs)
+        self.mock.side_effect = not_deleted
+        with self.assertRaisesRegex(ValueError, "could not be verified"):
+            self.library.delete(123)
+
 
 class ApiAndCliTests(unittest.TestCase):
     def test_http_contract_and_sanitized_errors(self):
@@ -94,6 +224,28 @@ class ApiAndCliTests(unittest.TestCase):
             with self.subTest(response=response), patch("xtool_materials.request", return_value=response), self.assertRaises(ValueError) as error:
                 library.list()
             self.assertNotIn("dummy-private-response", str(error.exception))
+
+    def test_cli_returns_json_and_dispatches_without_network(self):
+        with patch("xtool_materials.Materials") as cls:
+            for args, method, expected in ((["list", "wood"], "list", ["wood"]),
+                                            (["show", "123"], "show", [123]),
+                                            (["delete", "123"], "delete", [123])):
+                getattr(cls.return_value, method).return_value = {"example": True}
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main(args), 0)
+                self.assertEqual(json.loads(out.getvalue()), {"example": True})
+                self.assertEqual(list(getattr(cls.return_value, method).call_args.args), expected)
+            cls.return_value.create.return_value = {"id": 123}
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["create", "New", "--thickness", "4", "--device", "MD1"]), 0)
+            cls.return_value.create.assert_called_once_with("New", thickness=4, remark="", device="MD1")
+
+    def test_bad_cli_input_does_not_load_session(self):
+        with patch("xtool_materials.studio_session") as session, redirect_stderr(io.StringIO()) as out:
+            self.assertEqual(main(["update", "123", "--thickness", "nan"]), 1)
+            self.assertIn("finite positive", out.getvalue())
+            session.assert_not_called()
 
 
 if __name__ == "__main__":
